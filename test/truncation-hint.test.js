@@ -12,10 +12,12 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, canonicalHeader } from '@deepseek-ai/dsh-session';
+import { Session, SessionStore, canonicalHeader } from '@deepseek-ai/dsh-session';
+import { resolveConfig } from '../lib/config.js';
 import { apply as applyPlugin } from '../lib/index.js';
-import { stopReasonOf } from '../lib/truncation-hint.js';
+import { registerTruncationHint, stopReasonOf } from '../lib/truncation-hint.js';
 
 /**
  * A stand-in for the token meter.
@@ -77,9 +79,10 @@ function pluginContextFor(meter, { contextWindow = 262144, maxTokens = 32768 } =
 	return { ctx, listeners, warnings };
 }
 
-/** Deliver one committed event to every `session/event` listener. */
-function publish(listeners, session, event) {
+/** Deliver one committed event to every `session/event` listener, then let its deferred work land. */
+async function publish(listeners, session, event) {
 	for (const listener of listeners.get('session/event') ?? []) listener(session, event);
+	await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
 /**
@@ -103,7 +106,7 @@ function buildSession({ provider = 'p', model = 'm', maxTokens = 32768, contextW
 }
 
 /** Append an assistant message that ends on the given stop reason. */
-function reply(session, { reason = 'max-tokens', stopReason = 'length', text = 'partial answer' } = {}) {
+function reply(session, { reason = 'max-tokens', stopReason = 'length', text = 'partial answer', inputTokens = 1000 } = {}) {
 	const turn = 1;
 	session.append('turn/start', { turn });
 	session.append('step/start', { turn, step: 1 });
@@ -120,7 +123,7 @@ function reply(session, { reason = 'max-tokens', stopReason = 'length', text = '
 				}
 			],
 			message: createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'p', model: 'm' } }),
-			usage: { inputTokens: 1000, outputTokens: 1, totalTokens: 1001 }
+			usage: { inputTokens: inputTokens ?? 1000, outputTokens: 1, totalTokens: (inputTokens ?? 1000) + 1 }
 		},
 		{ surfaceOp: 'append' }
 	);
@@ -147,12 +150,12 @@ test('the stop reason is read from the finish chunk, in both shapes', () => {
 	assert.equal(stopReasonOf(undefined), undefined);
 });
 
-test('a cut reply over the budget is reported with the request size and the window, and nothing is trimmed', () => {
+test('a cut reply over the budget is reported with the request size and the window, and nothing is trimmed', async () => {
 	const { listeners, warnings } = pluginContextFor(meterFor(225000));
 	const session = buildSession({ bodyChars: 900000 });
 
-	const event = reply(session);
-	publish(listeners, session, event);
+	const event = reply(session, { inputTokens: 225000 });
+	await publish(listeners, session, event);
 
 	const text = lastMessageText(session);
 	assert.match(text, /the provider cut the previous reply short/);
@@ -160,8 +163,9 @@ test('a cut reply over the budget is reported with the request size and the wind
 	assert.match(text, /over the 206438-token budget/);
 	assert.match(text, /Run \/trim/);
 	assert.match(text, /allowed 32768 tokens of output and produced 1/);
-	// The hint names the real request size, not a heuristic estimate.
-	assert.match(text, /~\d+ tokens of a 262144-token window/);
+	// A provider-measured count is printed as fact, not as the plugin's "~" estimate.
+	assert.match(text, /carried 225000 tokens of a 262144-token window/);
+	assert.doesNotMatch(text, /~225000/);
 	// Nothing was trimmed: no prune event, and the body is still there.
 	assert.equal(session.log.some((entry) => entry.type === 'compaction/prune'), false);
 	assert.equal(session.log.filter((entry) => entry.type === 'user/message').length, 2);
@@ -169,44 +173,119 @@ test('a cut reply over the budget is reported with the request size and the wind
 	assert.equal(warnings.some((line) => line.includes('cut a reply short')), true);
 });
 
-test('a cut reply within the budget says the context is not what stopped it', () => {
+test('a cut reply within the budget says the context is not what stopped it', async () => {
 	const { listeners } = pluginContextFor(meterFor(10020));
 	const session = buildSession({ bodyChars: 40000 });
-	const event = reply(session);
-	publish(listeners, session, event);
+	const event = reply(session, { inputTokens: 10020 });
+	await publish(listeners, session, event);
 
 	const text = lastMessageText(session);
+	assert.match(text, /carried 10020 tokens/);
 	assert.match(text, /within the 206438-token budget/);
 	assert.match(text, /the context is not what stopped it/);
 	assert.doesNotMatch(text, /Run \/trim/);
 	assert.equal(session.log.some((entry) => entry.type === 'compaction/prune'), false);
 });
 
-test('a reply that ended normally produces no hint', () => {
+test('a reply that ended normally produces no hint', async () => {
 	const { listeners } = pluginContextFor(meterFor(10020));
 	const session = buildSession();
 	const event = reply(session, { reason: 'stop', stopReason: 'stop' });
-	publish(listeners, session, event);
+	await publish(listeners, session, event);
 	assert.equal(session.log.filter((entry) => entry.type === 'user/message').length, 1);
 });
 
-test('one hint per episode: a normal reply clears it', () => {
+test('one hint per episode: a normal reply clears it', async () => {
 	const { listeners } = pluginContextFor(meterFor(10020));
 	const session = buildSession();
 
 	const first = reply(session);
-	publish(listeners, session, first);
+	await publish(listeners, session, first);
 	assert.equal(session.log.filter((entry) => entry.type === 'user/message').length, 2);
 
 	// A second cut reply in the same stretch adds nothing.
 	const second = reply(session);
-	publish(listeners, session, second);
+	await publish(listeners, session, second);
 	assert.equal(session.log.filter((entry) => entry.type === 'user/message').length, 2);
 
 	// A reply that ends normally ends the episode, so the next cut is reported again.
 	const normal = reply(session, { reason: 'stop', stopReason: 'stop' });
-	publish(listeners, session, normal);
+	await publish(listeners, session, normal);
 	const third = reply(session);
-	publish(listeners, session, third);
+	await publish(listeners, session, third);
 	assert.equal(session.log.filter((entry) => entry.type === 'user/message').length, 3);
+});
+
+test('the hint is written even though the event arrives inside a real commit boundary', async () => {
+	// The production bug this test exists for: a `session/event` listener runs inside
+	// `Session.commit`, which marks the attachment as appending for the duration of the
+	// dispatch, and an append re-entered from there is refused before the log changes
+	// ("session append cannot reenter while another append is being published"). Only a
+	// real store reproduces that boundary, so this test drives one.
+	const ctx = new Context();
+	ctx.sessionProjections = { register: () => () => undefined };
+	const store = new SessionStore(ctx, {});
+	const session = Session.create('hint-commit-boundary');
+	store.enter(session);
+
+	// Register the plugin's hint on the ground that emits the event.
+	const warnings = [];
+	const seen = new Map();
+	const pluginCtx = {
+		on(name, listener) {
+			const entries = seen.get(name) ?? [];
+			entries.push(listener);
+			seen.set(name, entries);
+			ctx.on(name, listener);
+			return () => undefined;
+		},
+		logger: { info: () => undefined, warn: (message) => warnings.push(message) },
+		tokenMeter: meterFor(225000),
+		llm: { resolveModelInfo: async () => ({ context: { contextWindow: 262144 }, defaultMaxTokens: 32768 }) }
+	};
+	const dispose = registerTruncationHint(pluginCtx, resolveConfig({}));
+
+	session.append(
+		'user/message',
+		createUserMessage({ content: [{ type: 'text', text: 'x'.repeat(40000) }], source: { kind: 'user' } }),
+		{ surfaceOp: 'append' }
+	);
+	session.append('request/context', { provider: 'p', model: 'm', contextWindow: 262144 });
+	session.append('request/header', { header: canonicalHeader({ config: { provider: 'p', model: 'm', maxTokens: 32768 } }) });
+	session.append('turn/start', { turn: 1 });
+	session.append('step/start', { turn: 1, step: 1 });
+	session.append(
+		'assistant/message',
+		{
+			turn: 1,
+			step: 1,
+			stream: [{ type: 'assistant', time: Date.now(), chunk: { type: 'finish', reason: { kind: 'max-tokens' } } }],
+			message: createAssistantMessage({ content: [{ type: 'text', text: 'partial' }], source: { provider: 'p', model: 'm' } }),
+			usage: { inputTokens: 1000, outputTokens: 1, totalTokens: 1001 }
+		},
+		{ surfaceOp: 'append' }
+	);
+	session.append('step/end', { turn: 1, step: 1 });
+	session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } });
+
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	dispose();
+
+	const hints = session.log.filter(
+		(entry) => entry.type === 'user/message' && entry.data.source?.kind === 'plugin:dsh-command-context-trim'
+	);
+	assert.equal(hints.length, 1, `the hint must land exactly once, saw ${hints.length}`);
+	assert.match(hints[0].data.content[0].text, /the provider cut the previous reply short/);
+});
+
+test('without a usage count the hint falls back to the plugin price, marked as an estimate', async () => {
+	const { listeners } = pluginContextFor(meterFor(225000));
+	const session = buildSession({ bodyChars: 40000 });
+	const event = reply(session, { inputTokens: 0 });
+	await publish(listeners, session, event);
+
+	const text = lastMessageText(session);
+	// The meter's price, marked with the "~" the plugin uses for its own arithmetic.
+	assert.match(text, /carried ~225000 tokens/);
+	assert.match(text, /over the 206438-token budget/);
 });

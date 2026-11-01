@@ -2,7 +2,7 @@
 
 [English →](README.md)
 
-<!-- synced-with-readme: 0.7.3 -->
+<!-- synced-with-readme: 0.7.4 -->
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 增加一个**不调用任何模型**的 `/trim`：
 在真正溢出之前，把对话里最旧、最不重要的一段上下文裁掉，让会话能切到**窗口更小的模型**上继续跑；同时可以按路由
@@ -205,13 +205,17 @@ mock 服务端）：
 回答以 length 结束**不是错误**：请求成功了，是服务端停止了生成。自动裁剪只认 `CONTEXT_WINDOW_EXCEEDED`，
 看不到这种情况，用户只会得到一轮莫名其妙少了一半的回答。
 
-所以插件**只提示，不自动裁**。当一条 assistant 消息的 finish 块报 `max-tokens` 时，它往会话里写一行：
+所以插件**只提示，不自动裁**。当一条 assistant 消息的 finish 块报 `max-tokens`、或 `turn/end` 的原因是
+`max-tokens` 时，它往会话里写一行：
 
 ```
-[context-trim] the provider cut the previous reply short (a length stop). The request carried ~251732 tokens of a
-262144-token window, over the 206438-token budget. It was allowed 32768 tokens of output and produced 1. Run /trim to
+[context-trim] the provider cut the previous reply short (a length stop). The request carried 122999 tokens of a
+131072-token window, over the 103219-token budget. It was allowed 16384 tokens of output and produced 1. Run /trim to
 shrink the context.
 ```
+
+这个数字用的是服务端自己报的提示词用量（含缓存读写的计费），所以不带 `~`；插件按路线学到的系数只是没有 usage 时的
+兜底，会带上插件自家估算惯用的 `~`——那个系数是路线近期历史的先验，碰到内容密度不同的单次请求可以差很多。
 
 关键在两个数字，因为 length 截断有两种完全不同的原因：
 
@@ -221,8 +225,9 @@ shrink the context.
 | 在预算之内 | 服务端自己的输出上限 | 上下文不是原因，“继续”才是 |
 
 一次连招只提示一次：服务端既然截了一次，同一段里的下一条回答多半同样被截，每条都提示会把对话淹掉；
-一条正常结束的回答会结束这一轮。同一行内容也会以 `warn` 级别写进宿主日志——对用户上下文的这种旁观察，
-也必须在那里看得见。
+一条正常结束的回答会结束这一轮。提示是在事件之后一拍才写入的：`session/event` 的监听器跑在发布该事件的
+commit 内部，在那里 append 会被直接拒绝；晚一拍也顺带让回合先收尾。同一行内容还会以 `warn` 级别写进宿主日志——
+对用户上下文的这种旁观察，也必须在那里看得见。
 
 ## 受保护的内容
 
@@ -402,7 +407,7 @@ headless 的前后对比：`thresholdChars: 32768`、`compaction/prune` **17 →
 同一个会话、同一个窗口，学到因子前后 `/trim` 给出的是相反的判断。
 
 0.7.2 起还有两项新证据在表里：输出预留（预算会预留路线自己的输出额度，4 个测试）和截断提示（length 截断的成因
-分得清、只提示不裁剪，5 个测试）。
+分得清、只提示不裁剪，7 个测试，其中一个跑在真实的 `SessionStore` commit 边界上）。
 
 ## 许可证
 

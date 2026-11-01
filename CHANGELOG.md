@@ -5,6 +5,34 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-11-01
+
+### Fixed
+
+- **The truncation hint never actually reached a session.** `session/event` is dispatched from inside the commit that
+  published the event: `Session.commit` marks the attachment as appending for the duration of the dispatch, and an
+  append re-entered from a listener is refused before the log changes (`session append cannot reenter while another
+  append is being published`). The 0.7.2 and 0.7.3 hints appended from that listener, so every attempt threw, was
+  caught, and logged — the session stayed silent, which is exactly the failure the hint exists to prevent. Verified
+  against a real `SessionStore`: the immediate append is refused, the deferred one lands. The append is now deferred
+  past the current stack, which also lets the turn close first, so the hint reads as a note on the finished turn
+  instead of a message wedged into the middle of it. A regression test drives a real commit boundary.
+
+- **The hint reports the provider's own count when the reply carries usage.** The first version priced the request
+  with the plugin's per-route factor. That factor is a prior across the route's recent history, and it is wrong for a
+  single request whose content has a different density — measured on the production session this change came from,
+  the route's learned factor (1.321) would have reported 186 983 tokens for a request the provider charged 122 999.
+  The hint now prints the provider's measured prompt (input plus cache reads and writes) as a fact, without the "~"
+  the plugin uses for its own arithmetic, and falls back to the priced estimate only when no usage landed.
+
+- **A cut reply is also recognised from `turn/end`.** The finish chunk in the assistant message names the stop reason
+  on every adapter seen so far, but `turn/end` carries the normalised reason (`max-tokens`) regardless of adapter.
+  Either event now raises the hint, and one episode still yields exactly one note.
+
+- **The calibration listener is unsubscribed when the row is switched off.** It was registered with `ctx.on` and
+  never disposed, so a switched-off row kept observing. Both listeners now keep the disposer `ctx.on` returns, which
+  is the disposal path every Cordis version provides (`off` is not part of the context surface).
+
 ## [0.7.3] - 2026-10-22
 
 ### Fixed

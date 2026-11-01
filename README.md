@@ -330,14 +330,19 @@ A reply that ends on a length stop is **not an error**: the request succeeded, t
 automatic trim listens for `CONTEXT_WINDOW_EXCEEDED`, so it never sees this case, and the user is left with a turn
 that is silently missing its answer.
 
-The plugin therefore **hints, and never trims**. On an assistant message whose finish chunk reports `max-tokens`, it
-writes one line into the session:
+The plugin therefore **hints, and never trims**. On an assistant message whose finish chunk reports `max-tokens`, or
+on a `turn/end` whose reason is `max-tokens`, it writes one line into the session:
 
 ```
-[context-trim] the provider cut the previous reply short (a length stop). The request carried ~251732 tokens of a
-262144-token window, over the 206438-token budget. It was allowed 32768 tokens of output and produced 1. Run /trim to
+[context-trim] the provider cut the previous reply short (a length stop). The request carried 122999 tokens of a
+131072-token window, over the 103219-token budget. It was allowed 16384 tokens of output and produced 1. Run /trim to
 shrink the context.
 ```
+
+The size is the provider's own count — the prompt it charged, cache reads and writes included — so it carries no `~`.
+The plugin's per-route factor is only a fallback for a reply whose usage did not land, and it is printed with the `~`
+the rest of the plugin uses for its own arithmetic: that factor is a prior over the route's recent history and can be
+far off for one request whose content has a different density.
 
 The two numbers are the point, because a length stop has two very different causes:
 
@@ -347,8 +352,10 @@ The two numbers are the point, because a length stop has two very different caus
 | within the budget | the provider's own output limit | the context is not what stopped it — "continue" is the fix |
 
 One hint per episode: once the provider has cut a reply, the next replies in the same stretch are cut for the same
-reason, and a note per reply would bury the conversation. A reply that ends normally clears the episode. The same line
-is written to the host log at `warn` level, because an unattended observation of the user's context must be visible
+reason, and a note per reply would bury the conversation. A reply that ends normally clears the episode. The hint is
+written one tick after the event, because a `session/event` listener runs inside the commit that published the event
+and an append re-entered from there is refused outright; the tick also lets the turn close first. The same line is
+written to the host log at `warn` level, because an unattended observation of the user's context must be visible
 there too.
 
 ## What is protected
@@ -858,7 +865,7 @@ releases go out through `.github/workflows/publish.yml`, which is manual-only (`
 | **Calibration unit tests**: p90-not-mean, the floor at 1.0, the 3-sample bootstrap, the sample window, the route key, the envelope price, a corrupt snapshot ignored | ✅ 17 tests |
 | **Calibration integration against the real `dsh-token-meter`**: a session whose real prompt is over the window is trimmed where the uncalibrated planner reports a fit; an anchored request is never priced below what the provider already charged; the learned factor recovers the density the provider charged (2.400 ± 0.05); the table survives a restart; the repeat-overflow ceiling is derived from the real failing size; the budget reserves the route's output allowance | ✅ 8 tests |
 | **Output reserve**: the budget reserves the route's own allowance (the request's `maxTokens`, else the adapter's `defaultMaxTokens`) on top of the configured floor, and the trim's report names it | ✅ 4 tests |
-| **Truncation hint**: a length stop is reported with the request size and the window, the over-budget and within-budget causes are told apart, one hint per episode, and nothing is ever trimmed | ✅ 5 tests |
+| **Truncation hint**: a length stop is reported with the request size and the window, the over-budget and within-budget causes are told apart, one hint per episode, nothing is ever trimmed, the append survives a real `SessionStore` commit boundary, and the provider's own count wins over the plugin's prior | ✅ 7 tests |
 | **Calibration end to end in an isolated dsh 0.2.0-rc.2** (own `DSH_HOME`, port 3091, mock provider whose tokenizer is twice as dense as dsh's assumption): the factor is learned from the provider's `usage` and persisted to `<profile>/context-trim-calibration.json` | ✅ learned 2.015–2.052 against a mock density of 2.0 |
 | Same instance, the decisive A/B — the same session and the same window, with and without the learned factor | ✅ uncalibrated: "Already within budget: ~6791 / 11527 … Nothing to trim"; calibrated: "frees ~0 of the ~2408 tokens needed" (13 896 real tokens, 6 791 estimated) |
 
