@@ -227,6 +227,9 @@ test('the hint is written even though the event arrives inside a real commit bou
 	const store = new SessionStore(ctx, {});
 	const session = Session.create('hint-commit-boundary');
 	store.enter(session);
+	// 0.2.2 refuses appends to a store-owned session until its creation announcement
+	// completes; older lines accept them straight after `enter`.
+	store.announce(session);
 
 	// Register the plugin's hint on the ground that emits the event.
 	const warnings = [];

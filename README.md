@@ -399,6 +399,8 @@ serves both.
 | 0.1.7-rc.2 | latest (0.6.x) | unchanged in 0.2.0 for everything this plugin does |
 | 0.2.0-rc.2 | latest (0.6.x) | the first release that saves a card write correctly on this line |
 | 0.2.1-rc.2 | latest (0.6.x) | verified against 0.2.1-rc.2: no API change this plugin depends on, both rows load and both cards render |
+| 0.2.1-rc.5 | latest (0.7.x) | what production runs; the 0.2.1 line ends here |
+| 0.2.2-rc.1 | latest (0.7.x) | verified against 0.2.2-rc.1: the whole suite passes, both rows compose, the card renders and stages a write. The line declares Node >= 24.9 — it boots on 22.23 but that runtime is not supported upstream |
 
 Why 0.1.5 is fenced off rather than merely degraded: 0.1.5 predates both halves of the card contract. Its web host
 serves no `configForms` service, so there is no form to render and nothing to save into, and its schemastery predates

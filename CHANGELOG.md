@@ -5,6 +5,27 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-11-04
+
+### Changed
+
+- **Verified against dsh 0.2.2-rc.1.** The whole suite passes on that line (213 tests, against the real published
+  closure, not a stub), both rows compose (`dsh --dump-config`), the session-marker admission check accepts the marker
+  this version writes, and an isolated web instance renders the card's full form and stages a write that lands in the
+  profile patch (`targetRatio: 0.85`). The exports this plugin imports from `dsh-session`, `dsh-llm`,
+  `dsh-token-meter` and `dsh-compaction` are identical to 0.2.1-rc.5, and the session format is still v4.
+
+  Two changes on that line touch ground this plugin stands on, and neither needs a code change here:
+
+  - **`SessionStore` now refuses appends to a store-owned session until its creation announcement completes.** The
+    plugin never appends to an unannounced session, so nothing in `lib/` changed; the hint's regression test drives a
+    real store and had to announce the session first.
+  - **`agent/request` no longer accepts a routing change** (plugins are meant to select the model through
+    `agent.model`). This plugin's listener hands the decision straight to `next()` and never rewrites the route.
+
+  Also note the runtime declaration: 0.2.2 requires **Node >= 24.9**. It boots on 22.23.2 in this environment and the
+  suite passes there, but that combination is not supported upstream.
+
 ## [0.7.4] - 2026-11-01
 
 ### Fixed
