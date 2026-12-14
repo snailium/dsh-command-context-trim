@@ -484,6 +484,10 @@ README about a booted instance was measured on an isolated `DSH_HOME` with that 
 
 ## The settings card
 
+On the Plugins page the bundle draws its own artwork (`assets/plugin-icon.svg`, declared as `icon` in `package.json`
+and shipped in `files`) and its detail document is the package README: the Chinese UI gets `README.zh.md`, the English
+UI `README.md`, through the `meta.detail` each `locale/*.json` declares.
+
 The Plugins page card shows **effective values, not overrides**: a field the deployment never set displays the default
 the plugin will actually use, because a blank control is how "why is my new model still untuned" becomes
 unanswerable. It is grouped into two sections — **Compaction** (trigger, summarization route, the two auto-tune

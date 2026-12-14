@@ -2,7 +2,7 @@
 
 [English →](README.md)
 
-<!-- synced-with-readme: 0.8.0 -->
+<!-- synced-with-readme: 0.8.1 -->
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 增加一个**不调用任何模型**的 `/trim`：
 在真正溢出之前，把对话里最旧、最不重要的一段上下文裁掉，让会话能切到**窗口更小的模型**上继续跑；同时可以按路由
@@ -299,6 +299,10 @@ fork 只在一种情况下值得：会话在定义改变时**还活着**。活�
 `turn/start` 事件），这无害，因为它已经在跑调优后的值了。
 
 ## 设置卡片
+
+Plugins 页面上这个 bundle 显示自己的图标（`assets/plugin-icon.svg`，在 `package.json` 里用 `icon` 声明并随 `files`
+一起发布），详情文档就是包的 README：中文界面显示 `README.zh.md`，英文界面显示 `README.md`，各由 `locale/*.json`
+里的 `meta.detail` 指定。
 
 Plugins 页面上的卡片显示的是**生效值，而不是"是否覆盖"**：部署没设过的字段会显示插件真正会用到的默认值——因为一片空白
 的控件正是"我的新模型为什么还没调优"变成无解问题的原因。卡片分两个分区：**压缩**（触发阈值、摘要路由、两个自动调优

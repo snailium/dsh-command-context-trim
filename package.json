@@ -1,6 +1,7 @@
 {
 	"name": "dsh-command-context-trim",
-	"version": "0.8.0",
+	"version": "0.8.1",
+	"icon": "./assets/plugin-icon.svg",
 	"description": "Model-free /trim for DeepSeek Harness \u2014 drop the oldest, least valuable span of context on demand (the `/trim` command) or automatically when a request hits the model's context wall, without any model call.",
 	"license": "MIT",
 	"author": "snailium",
@@ -23,6 +24,7 @@
 	"files": [
 		"lib",
 		"docs",
+		"assets",
 		"locale",
 		"cordis.patch.yml",
 		"cordis.tune.yml",

@@ -5,6 +5,20 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-14
+
+### Added
+
+- **A plugin icon and localized detail documents on the Plugins page.** `package.json` now declares
+  `"icon": "./assets/plugin-icon.svg"` (a self-contained SVG, shipped through the new `assets` entry in `files`), so
+  the bundle shows its own artwork in the Plugins list, the detail header and each component row instead of dsh's
+  generic third-party glyph. Each locale file now names its detail document (`meta.detail`): `README.md` for English
+  and `README.zh.md` for Chinese, so a Chinese UI shows the Chinese README on the plugin's page.
+
+  `test/package-meta.test.js` pins the contract dsh reads: the declaration is relative and inside the package, the
+  format and the 256 KiB bound are respected, the icon is covered by `files`, the SVG carries no script or external
+  reference, and both `meta.detail` paths exist and are shipped.
+
 ## [0.8.0] - 2026-12-14
 
 ### Changed
