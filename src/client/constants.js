@@ -73,7 +73,7 @@ export const PRUNER_MODES = [
 /**
  * The five fields this card writes, with the type each one must land as.
  *
- * `kind` decides the parse: a boolean field may not be written as the string `"true"` on 0.2.0, and the pruner
+ * `kind` decides the parse: a boolean field may not be written as the string `"true"`, and the pruner
  * takes `'auto'` or a number. `default` is what an unset field displays, so the page shows what the plugin will
  * really do instead of a blank.
  */
@@ -89,7 +89,7 @@ export const TUNING_CARD_FIELDS = [
 /**
  * The trims' own fields — what the `trim` row's card shows.
  *
- * These have never been on a card: they are not marked `.volatile()` in the loader schema, and a 0.1.7 form only
+ * These have never been on a card: they are not marked `.volatile()` in the loader schema, and the form only
  * carries volatile fields. The `trim` row is its own component now, so its card is the natural place for them;
  * marking them volatile is what puts them there. The kinds mirror `lib/config.js`: `retainRatio` and
  * `minTailTokens` are numbers, `targetRatio` a number, the rest flags.

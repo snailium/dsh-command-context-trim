@@ -5,9 +5,9 @@
  * Why this exists: the rule that broke us lives in dsh, not here. Session format v4 retired the generic
  * `{kind: 'plugin', plugin: …}` source wrapper and its admission path rejects it with
  * `format v4 message requires a producer-owned source kind`, so a marker that *writes* fine can make a
- * whole session unreadable. Unit tests cannot see that. Older lines (0.1.2 ships no admission validator,
- * 0.1.5 accepts both shapes) are checked the same way, so the answer is measured per line rather than
- * assumed.
+ * whole session unreadable. Unit tests cannot see that. The script discovers whatever admission
+ * validators the installed line ships (on 0.3.x that is the v3-to-v4 one) and reports when there are
+ * none, so the answer is measured rather than assumed.
  *
  * Usage: node scripts/check-session-marker.mjs --prefix <dir with node_modules/@deepseek-ai>
  * Exit code: 1 when a validator rejects the marker this version writes; 0 otherwise (including when the

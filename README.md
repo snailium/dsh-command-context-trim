@@ -160,7 +160,7 @@ One trim is two synchronously adjacent appends:
 | # | Event | Why |
 |---|---|---|
 | 1 | `compaction/prune` | The token meter's **shadow-price claim**. The meter's persisted projections are O(1) and cannot re-price a replaced range, so a replacement must be preceded by an event stating the exact price of the range it shadows; without it the fold records a zero delta and reported occupancy drifts. |
-| 2 | `user/message` with `surfaceOp: {op: 'replace', start, end}` | The replacement itself. `sourceEventSeqs` cites every shadowed node, as the surface contract requires. |
+| 2 | `user/message` with `surfaceOp: {op: 'replace', startSeq, endSeq}` | The replacement itself. `sourceEventSeqs` cites every shadowed node, as the surface contract requires. |
 
 `user/message` is **the only surface-eligible event an idle command may append**: `assistant/message` requires an open
 step and a `tool/result` replacement requires an open turn, so a trim performed between turns — which is exactly when a
@@ -172,7 +172,7 @@ Design consequences:
   original content stays in the durable session log, so a trim is auditable and recoverable by hand.
 - **No tool-call/result pair is ever split.** Cut edges are chosen with
   `toolPairingBalancedBefore`/`After` from `@deepseek-ai/dsh-compaction`.
-- **The system prompt is never trimmed** (harness 0.1.5+ carries it as a surface node): it is a barrier that no
+- **The system prompt is never trimmed** (dsh carries it as a surface node): it is a barrier that no
   elided span may touch or cross.
 - **Mutual exclusion with everything else.** The handler runs inside `agent.runMaintenance()`, which fails unless the agent
   is idle, so it cannot interleave with a turn, `/compact`, or automatic compaction; it also refuses while an unmatched
@@ -305,9 +305,9 @@ the same transform DSH's own pruner performs) and only elides a whole span when 
 request refused → in-place tool-result slim  →  elide one span  →  compaction (prune + summarize)
 ```
 
-It calls the official `toolResultPruner` service when that service is reachable from the plugin's context (0.1.2, and a
-0.1.5 headless profile where compaction stays on the host plane) and performs the same transform itself when it is not (a
-0.1.5 web profile hides the pruner inside an agent-preset isolate realm). A slim keeps the node, its tool call and the
+It calls the official `toolResultPruner` service when that service is reachable from the plugin's context (a headless
+profile, where compaction stays on the host plane) and performs the same transform itself when it is not (a web profile
+hides the pruner inside an agent-preset isolate realm). A slim keeps the node, its tool call and the
 prefix up to it — the marker written in place says `[... tool result middle trimmed to fit the context window ...]`, which
 is how a log shows that *this* plugin slimmed a node rather than DSH's pruner (`[... tool result middle pruned ...]`).
 Set `preferInPlacePrune: false` to go straight to span elision.
@@ -388,65 +388,28 @@ tail is a hard boundary and the final message is never dropped.
 
 ### Which plugin version to install on which dsh
 
-There is no peer dependency to enforce this, so it is stated here and has to be read: **dsh 0.1.5 can only run this
-plugin's 0.1.x line.** From 0.2.0 onwards, install the latest. 0.1.7 and 0.2.0 are close enough that the same build
-serves both.
+**0.8.0 supports dsh 0.3.x only.** That is enforced rather than documented: `peerDependencies` pin
+`@deepseek-ai/dsh-*` to `>=0.3.0-rc.1 <0.4.0`, cordis to `>=4.2.0 <5.0.0`, and the devDependencies are pinned to
+0.3.0-rc.1 — the same line CI runs. dsh 0.1.x and 0.2.x are no longer supported; the last release that loads there is
+**0.7.6**, which stays on npm but gets no further changes.
 
-| dsh | install | why |
-|---|---|---|
-| 0.1.2-rc.1 | `0.1.x` | the pinned devDependency floor |
-| 0.1.5-rc.2 / 0.1.5-rc.3 | **`0.1.x` only** | the settings card needs `configForms` and schemastery's `.volatile()`, and 0.1.5 has neither — see below |
-| 0.1.7-rc.2 | latest (0.6.x) | unchanged in 0.2.0 for everything this plugin does |
-| 0.2.0-rc.2 | latest (0.6.x) | the first release that saves a card write correctly on this line |
-| 0.2.1-rc.2 | latest (0.6.x) | verified against 0.2.1-rc.2: no API change this plugin depends on, both rows load and both cards render |
-| 0.2.1-rc.5 | latest (0.7.x) | what production runs; the 0.2.1 line ends here |
-| 0.2.2-rc.1 | latest (0.7.x) | verified against 0.2.2-rc.1: the whole suite passes, both rows compose, the card renders and stages a write. The line declares Node >= 24.9 — it boots on 22.23 but that runtime is not supported upstream |
-| 0.3.0-rc.1 | **0.7.6 or later** | 0.3.0 moved `Session`/`SessionStore`/`canonicalHeader` to `@deepseek-ai/dsh-session-store` and removed the static `Session.create`; 0.7.6 stops importing those classes entirely and probes the replacement shape on the live session's own class. Verified: 218 tests on that closure, both rows compose, the session marker passes admission, and the card renders and stages a write |
+| dsh | install |
+|---|---|
+| 0.3.0-rc.1 / 0.3.0-rc.2 | 0.8.x |
+| 0.1.x / 0.2.x | 0.7.6 (unsupported) |
 
-Why 0.1.5 is fenced off rather than merely degraded: 0.1.5 predates both halves of the card contract. Its web host
-serves no `configForms` service, so there is no form to render and nothing to save into, and its schemastery predates
-`.volatile()`, which is the only thing that puts a field on a card at all. The plugin still loads there and `/trim`
-still works — the client half detects the missing service and registers nothing rather than throwing inside the page —
-so the failure is a card that silently never appears, not a boot error. That is the worst shape for a version boundary,
-which is why it is called out here instead of being left to be discovered.
-
-The 0.2.0 line is where the *save* path changed. A 0.1.7-era build stages a boolean as the string `"true"`, which
-`.volatile()` used to let through; 0.2.0 validates the operation against the schema and refuses it in band, with no
-HTTP error and no console output. Fixed in **0.5.0**, which writes correctly typed values. So: 0.2.0 needs 0.5.0 or
-later even before the two-row split and the rename.
-
-
-**Marker provenance under session format v4.** The replacement message carries the source kind
-`plugin:dsh-command-context-trim` — the `plugin:<plugin id>` shape v4 requires — because 0.1.7's admission path
-refuses the retired `{kind: 'plugin'}` wrapper with `format v4 message requires a producer-owned source kind`.
-Markers written before 0.3.1 are still recognised by this plugin, and dsh rewrites them when it upgrades a v3
-session. This is **not** a 0.1.7-only release: running each line's own admission validator gives
-
-| harness line | this version's marker | the retired wrapper |
-|---|---|---|
-| 0.1.2-rc.1 | accepted (the line ships no row-admission validator; the only `kind !== "plugin"` checks belong to other plugins' own markers) | accepted |
-| 0.1.5-rc.3 | accepted (`assertV3RowAdmission`) | accepted |
-| 0.1.7-rc.2 | accepted (`assertV4RowAdmission`) | **rejected** — the bug 0.3.1 fixes |
-
-so `0.3.0` is the version that is restricted, to *older* lines being unaffected and 0.1.7 broken. Re-check the
-shape against an installed dsh any time (a dsh upgrade could change the rule):
-
-```bash
-node scripts/check-session-marker.mjs --prefix <dir with node_modules/@deepseek-ai>
-```
-
-One host half loads on every supported harness line; two features are scoped to the line that introduced the plane they
-need. Verified state, by feature:
+0.3.0 moved the session layer: `Session`, `SessionStore` and `canonicalHeader` live in
+`@deepseek-ai/dsh-session-store`, the static `Session.create` is gone, the positional replacement marker has exactly
+one shape (`{op: 'replace', startSeq, endSeq}`), the system prompt is a surface node, and the engine requires
+**Node >= 24.22.3**. 0.8.0 therefore deletes the shims the older lines needed: the replacement-shape probe, the
+legacy `header.system` field, the older tool-result wrapper, the schemastery capability probe and the older web-host
+guard are all gone. What remains is one code path, tested against the packages 0.3.x actually ships.
 
 | Harness | `/trim` | automatic trim | emergency trim | `/context-tune preset` | settings card |
 |---|---|---|---|---|---|
-| 0.1.2-rc.1 (the pinned devDependency floor) | ✅ | ✅ | ✅ | ❌ clear error | ❌ absent |
-| 0.1.5-rc.3 | ✅ | ✅ | ✅ | ❌ clear error | ❌ absent |
-| 0.1.7-rc.2 (`next`) | ✅ | ✅ | ✅ | ✅ | ✅ (schemastery ≥ 3.18.4) |
-| 0.2.0-rc.2 | ✅ | ✅ | ✅ | ✅ | ✅ (two cards, one per row — needs 0.5.0+) |
-| 0.2.1-rc.2 | ✅ | ✅ | ✅ | ✅ | ✅ (verified on 0.2.1-rc.2: 2 components running, both Configure controls present) |
+| 0.3.0-rc.1 / 0.3.0-rc.2 | ✅ | ✅ | ✅ | ✅ | ✅ (two cards, one per row) |
 
-What the ❌ entries mean in practice:
+What those checkmarks rely on:
 
 - **Where auto-tuning actually applies (measured, not assumed).** In a **web** profile the host plane does not receive
 the session agents' lifecycle events — the agents are created inside each session's preset realm — so neither the
@@ -504,37 +467,20 @@ and `tool-result-pruner`'s `thresholdChars`, the latter from the same derivation
 profile, where the host-plane rows are disabled and the preset is the only place the pruner can be configured — a
 generated preset that left `thresholdChars` at 8192 would keep clipping every whole-file read.
 
-**`/context-tune preset`** needs the preset plane (`agentPresets`), the config-editor service and `profileContext.patchPath`.
-  Every package behind those — `dsh-agent-preset-registry`, `dsh-config-editor` — first appears at **0.1.7-alpha.1**, so
-  an older harness gets "this profile composes no agent-preset registry" instead of a half-working command. Nothing else
-  depends on them: the command lives in its own module, imported only when it runs.
-- **The settings card** needs a 0.1.7 web host (`dsh-client-modules`, `dsh-client-ui-primitives`) and schemastery
-  **3.18.4** for `.volatile()`, which is what makes an entry a settings namespace at all. Two things keep an older
-  harness harmless: the schema marks those fields through a capability probe, so the plugin still imports (an
-  unconditional `.volatile()` call broke 0.1.5 outright until the compat matrix caught it), and the browser half
-  returns immediately when `configForms` is missing rather than registering into services that do not exist.
+**`/context-tune preset`** needs the preset plane (`agentPresets`), the config-editor service and `profileContext.patchPath`,
+all of which ship with dsh 0.3.x. Nothing else depends on them: the command lives in its own module, imported only when
+it runs.
+- **The settings card** needs the web host's `configForms`/`slots`/`locale` services and schemastery's `.volatile()`,
+  which is what makes an entry a settings namespace at all — both are part of 0.3.x.
 
-Two harness changes are handled without any version check, because both are shape-probed from the session itself:
+**One marker shape, no probing.** The replacement is `{op: 'replace', startSeq, endSeq}`, the only shape 0.3.x
+writes and the only one the plugin produces. The system prompt is a surface node and is treated as a **barrier**: it is
+never elided, no elided span crosses one, and `protectHeadNodes` counts only non-barrier nodes, so head protection
+keeps covering the task statement.
 
-- **The replacement marker was renamed** — `{op: 'replace', start, end}` became `{op: 'replace', startSeq, endSeq}`.
-  The plugin probes a throwaway detached session with each known shape at first use and writes the accepted one.
-- **The system prompt moved onto the surface** — 0.1.5 carries it as `system/message` node 0 instead of
-  `header.system`. System nodes are treated as **barriers**: they are never elided, no elided span crosses one,
-  and `protectHeadNodes` counts only non-barrier nodes, so head protection keeps covering the task statement
-  rather than the system prompt.
-
-Because of the second change, the fixed request overhead is now the tool schemas plus any other non-surface
-request data; on 0.1.2 it also included the system prompt. A trim's budget itself is unaffected — it comes from
-the token meter's total, whichever way the harness splits that total.
-
-The manifest declares the same four lines under `dsh.compatibility.dshReleases` (`compatible` for 0.1.2-rc.1, 0.1.5-rc.2,
-0.1.5-rc.3 and 0.1.7-rc.2 — exactly the versions this table has evidence for; everything else stays undeclared, which a
-catalog reads as `unknown` rather than as support).
-
-What the matrix proves, and what it does not: each CI leg installs that harness line's **real packages** and runs the
-suite against them (that is what caught the schemastery regression), so this is contract-level verification rather than a
-boot. Live instances have been booted on 0.1.5 (the `dsh-container` E2E below) and on 0.1.7 (the isolated-instance
-checks below); a booted 0.1.5 **web** host — and therefore the browser half on that line — has never been exercised.
+The manifest declares the two verified lines under `dsh.compatibility.dshReleases` (`compatible` for 0.3.0-rc.1 and
+0.3.0-rc.2). CI installs each line's **real packages** and runs the suite against them; every other claim in this
+README about a booted instance was measured on an isolated `DSH_HOME` with that line's own closure.
 
 ## The settings card
 
@@ -672,7 +618,7 @@ pointing the default at it, because the new-session path resolves the default an
 
 `scripts/verify-preset-artifact.mjs` checks the whole thing against a real installation without writing anything.
 
-The route field is free text rather than a dropdown: dsh 0.1.7's shared settings form exposes only
+The route field is free text rather than a dropdown: the shared settings form exposes only
 `settingsNumberField` and `settingsTextField` (see `@deepseek-ai/dsh-client-ui-primitives`' typed surface), and drawing a
 custom control would step outside the staged-form contract — the frame, the override/reset semantics and the fenced write
 all come from the shared form. `/context-tune preset list` is the inventory view instead: it prints every routable provider/model
@@ -809,7 +755,7 @@ repaired by trimming and that summarisation never ran.
 
 ```bash
 npm install            # the harness contracts this plugin builds on, pinned as devDependencies
-npm test               # node --test (all 173 unit tests)
+npm test               # node --test (all 213 unit tests)
 npm run build:client   # assemble modular sources under src/client/ into lib/client.js
 npm run link:harness   # or resolve @deepseek-ai from a local dsh installation instead of npm
 ```
@@ -833,14 +779,14 @@ The test suite (`test/client-bundle.test.js`) verifies that `lib/client.js` is b
 Tests cover the pure planner and argument parser, the surface mutation against a real `Session` (including log replay),
 the plugin's command registration and end-to-end trim over a stub context, and — against the real `ctx.tokenMeter` — that a
 trim's measured saving equals the shadow price it claims and that a fresh meter replaying the trimmed log lands on the very
-same total. CI runs the suite on Node 22 and 24;
+same total. CI runs the suite on Node 24 against dsh 0.3.x;
 releases go out through `.github/workflows/publish.yml`, which is manual-only (`workflow_dispatch`).
 
 ### Verification status
 
 | Check | State |
 |---|---|
-| `npm test` (149 tests: planner, args, surface apply + log replay, plugin handler, automatic overflow path, in-place slim, config, preset modes incl. `inplace`/`rescue`, coverage report, sync reporting) | ✅ passing |
+| `npm test` (213 tests: planner, args, surface apply + log replay, plugin handler, automatic overflow path, in-place slim, config, calibration, truncation hint, preset modes incl. `inplace`/`rescue`, the generated card bundle) | ✅ passing |
 | Isolated `DSH_HOME` install (`dsh plugin add file:…`) reconciling dependency **and** bundle layer | ✅ verified |
 | Composed profile tree contains the `context-trim` insert row (`dsh --dump-config`) | ✅ verified |
 | Profile boot with the plugin mounted (no load error) | ✅ reaches the model-provider check cleanly |
@@ -860,7 +806,7 @@ releases go out through `.github/workflows/publish.yml`, which is manual-only (`
 | `/context-tune rescue <id>` in an isolated instance: a bare override row for the **missing** id whose `config.id` matches it, tuned by default, refusing an id that still exists | ✅ verified |
 | A live web instance logs the boot-time `compaction is not reachable from this plane` and then nothing per session — session agents are created inside preset realms, so their lifecycle events never reach the host plane | ✅ measured (see *Which route to use*) |
 | **Bonsai 2 headless re-run with `DSH_TRIM_AUTO_TUNE=1`** (`session-2577e98b…`, 0.102): the tuned record carries `thresholdChars: 32768` and `compaction/prune` dropped **17 → 2** against the earlier 0.3.2 run | ✅ before/after verified |
-| CI workflow (Node 22 / 24) | ✅ green |
+| CI workflow (Node 24, dsh 0.3.0-rc.1 and 0.3.0-rc.2) | ✅ green |
 | npm release via GitHub Actions | ✅ 0.1.0 published with provenance (`+ dsh-command-context-trim@0.1.0`) |
 | Isolated profile install **from the npm registry** (dependency + bundle layer + composed insert row) | ✅ 0.1.0 |
 | End-to-end in a real 0.1.7 boot (isolated home, mock backend): a request REFUSED at 10,664 tokens came back ACCEPTED at 7,230 after the automatic trim, with `compaction/start` = 0 | ✅ verified |
@@ -923,7 +869,7 @@ pairing stays balanced (`allowTailTrim: true`).
 
 ### 3. The compaction trigger (what auto-tune and `/context-tune preset` write)
 
-Mirrors `@deepseek-ai/dsh-compaction-basic`'s `resolveCompactSpec` as read from dsh 0.1.7-rc.2:
+Mirrors `@deepseek-ai/dsh-compaction-basic`'s `resolveCompactSpec` as read from dsh 0.3.0:
 
 ```
 reservedCompletion = the routed request's maxTokens      # the output reserve, read from request/header

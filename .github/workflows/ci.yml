@@ -16,17 +16,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22', '24']
-        # Both supported harness lines: 0.1.2-rc.1 is the pinned devDependency
-        # floor; `next` tracks the newer line (0.1.5+ renamed the positional
-        # replacement marker and moved the system prompt onto the surface). The
-        # 'Report the harness under test' step prints the exact closure versions
-        # resolved, so a leg never claims more than it tested.
-        # 0.1.2-rc.1 is the pinned devDependency floor, 0.1.5-rc.3 protects the middle
-        # line (surface system prompt + renamed replacement marker), `next` tracks the
-        # newest line and currently resolves to 0.1.7-rc.2 (flat tool-result messages,
-        # session.deriveEventMessage).
-        harness: ['0.1.2-rc.1', '0.1.5-rc.3', 'next']
+        # dsh 0.3.x requires Node >= 24.22.3, so that is the only runtime line tested.
+        node: ['24']
+        # 0.8.0 supports dsh 0.3.x only. The pinned devDependency is 0.3.0-rc.1 (this
+        # leg runs the packages npm ci installed); the second leg swaps in the newest
+        # published 0.3.x closure. Bump both together when the line moves.
+        harness: ['0.3.0-rc.1', '0.3.0-rc.2']
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -35,7 +30,7 @@ jobs:
       - name: Install pinned dependencies
         run: npm ci
       - name: Build the alternate harness closure (compat leg)
-        if: matrix.harness != '0.1.2-rc.1'
+        if: matrix.harness != '0.3.0-rc.1'
         run: |
           # Install the harness CLI at the pinned version in its own project and let
           # its own dependency ranges choose the closure, then point this checkout at
@@ -60,7 +55,7 @@ jobs:
           echo "closure: $closure"
           echo "$closure" > /tmp/harness/closure-path
       - name: Point this checkout at the alternate closure (compat leg)
-        if: matrix.harness != '0.1.2-rc.1'
+        if: matrix.harness != '0.3.0-rc.1'
         run: |
           # Link the closure in package by package. Replacing the whole
           # node_modules/@deepseek-ai scope directory would also delete this repo's own
@@ -84,8 +79,7 @@ jobs:
         run: |
           # The rule lives in dsh, not here: v4 refuses the retired {kind: 'plugin'} wrapper, which
           # unit tests cannot see. The script runs every admission validator this line ships and
-          # reports when there is none (0.1.2 has none, 0.1.5 accepts both shapes, 0.1.7 requires
-          # this version's kind).
+          # reports when there is none. On 0.3.x the v3-to-v4 validator is the one that applies.
           node scripts/check-session-marker.mjs --prefix .
       - name: Run deterministic suite
         run: npm test

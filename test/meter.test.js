@@ -6,7 +6,6 @@ import { createAssistantMessage, createToolResultMessage, createUserMessage } fr
 import { Session, createSession } from './session-api.js';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
 import { applyTrim, createMarkerMessage, provisionalMarker } from '../lib/apply.js';
-import { replaceKeys } from '../lib/session-compat.js';
 import { apply as applyPlugin } from '../lib/index.js';
 import { planTrim } from '../lib/plan.js';
 
@@ -109,7 +108,7 @@ test('the planner cuts the same span the meter prices', () => {
 	});
 	assert.equal(plan.kind, 'span');
 	assert.equal(plan.startSeq, measurement.nodes[plan.startIndex].seq);
-	applyTrim(session, plan, createMarkerMessage(plan, 'x', 8000), replaceKeys(session));
+	applyTrim(session, plan, createMarkerMessage(plan, 'x', 8000));
 	assert.ok(meter.measure(session).totalTokens < measurement.totalTokens);
 });
 

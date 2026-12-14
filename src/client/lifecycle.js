@@ -11,9 +11,6 @@ export const inject = ['slots', 'locale', 'configForms'];
  * @param ctx - the browser plugin context.
  */
 export function apply(ctx) {
-	// Older web hosts (0.1.2/0.1.5) serve `settingsScope` instead of
-	// `configForms`; registering nothing beats throwing inside their page.
-	if (ctx.configForms === undefined || ctx.slots === undefined || ctx.locale === undefined) return;
 	const t = ctx.locale.bind(NS);
 	ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'context-trim: dictionaries');
 	// One controller and one keyed entry PER ROW. A keyed slot only ever renders on the row whose key matches,

@@ -304,15 +304,6 @@ test('the component returns the summary one-liner and the four-field form body',
 	assert.equal(typeof tree.props.onDiscard, 'function');
 });
 
-test('an older web host gets no registration instead of a broken page', async () => {
-	const registration = await loadBundle();
-	const exports = registration.factory(() => ({}));
-	let touched = 0;
-	exports.apply({});
-	exports.apply({ configForms: undefined, slots: { register: () => (touched += 1) }, locale: {} });
-	assert.equal(touched, 0);
-});
-
 test('the card\'s default mirror matches the plugin\'s own defaults', async () => {
 	// The card shows effective values, so its mirror is what a deployment with nothing set will display. If the two
 	// drift, the page quietly lies about what the plugin will do.

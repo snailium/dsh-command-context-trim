@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, createSession } from './session-api.js';
+import { Session, createSession, replacementOp } from './session-api.js';
 import { TRIM_MARKER, measureContent, pruneContent, shrinkOversizedToolResults } from '../lib/prune-first.js';
-import { replaceKeys, replacementOp } from '../lib/session-compat.js';
 import { resolveConfig } from '../lib/config.js';
 
 const config = resolveConfig({});
@@ -103,7 +102,7 @@ test('shrinks an oversized tool result in place, preserving the call pairing and
 	assert.deepEqual([...claim.data.shadowedSeqs], [seq]);
 	assert.equal(claim.data.shadowedTokenCount, stubContext().tokenMeter.estimateMessage(before.data.message));
 	assert.equal(replacement.type, 'tool/result');
-	assert.deepEqual(replacement.surfaceOp, replacementOp(replaceKeys(session), seq, seq));
+	assert.deepEqual(replacement.surfaceOp, replacementOp(seq, seq));
 	assert.deepEqual([...replacement.sourceEventSeqs], [seq]);
 	// Complete event data except content: the tool call keeps its result, same step.
 	assert.equal(replacement.data.turn, before.data.turn);

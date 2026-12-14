@@ -2,7 +2,7 @@
 
 [English →](README.md)
 
-<!-- synced-with-readme: 0.7.6 -->
+<!-- synced-with-readme: 0.8.0 -->
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 增加一个**不调用任何模型**的 `/trim`：
 在真正溢出之前，把对话里最旧、最不重要的一段上下文裁掉，让会话能切到**窗口更小的模型**上继续跑；同时可以按路由
@@ -239,32 +239,64 @@ commit 内部，在那里 append 会被直接拒绝；晚一拍也顺带让回�
 
 ### 该装哪个插件版本
 
-这里没有 peer 依赖来强制这条规则，所以只能写在这里、需要人去读：**dsh 0.1.5 只能配本插件的 0.1.x。**
-0.2.0 起直接装最新版。0.1.7 和 0.2.0 差别不大，同一个构建两边都能用。
+**0.8.0 只支持 dsh 0.3.x。** 这一点是强制的，不只是写在文档里：`peerDependencies` 把 `@deepseek-ai/dsh-*` 钉在
+`>=0.3.0-rc.1 <0.4.0`、cordis 钉在 `>=4.2.0 <5.0.0`，devDependency 钉在 0.3.0-rc.1——也就是 CI 跑的同一条线。
+dsh 0.1.x 和 0.2.x 不再支持；最后能在那些线上加载的是 **0.7.6**，它仍留在 npm 上，但不再更新。
 
-| dsh | 装哪个 | 原因 |
-|---|---|---|
-| 0.1.2-rc.1 | `0.1.x` | devDependency 里钉死的下限 |
-| 0.1.5-rc.2 / 0.1.5-rc.3 | **只能用 `0.1.x`** | 设置卡片需要 `configForms` 和 schemastery 的 `.volatile()`，0.1.5 两样都没有 |
-| 0.1.7-rc.2 | 最新版（0.6.x） | 到 0.2.0 为止，本插件做的事都没变 |
-| 0.2.0-rc.2 | 最新版（0.6.x） | 第一条能在这条线上正确保存卡片写入的版本 |
-| 0.2.1-rc.2 | 最新版（0.6.x） | 已在 0.2.1-rc.2 上核对：本插件依赖的 API 没有变化，两行都能加载，两张卡片都能渲染 |
-| 0.2.1-rc.5 | 最新版（0.7.x） | 生产在跑的版本；0.2.1 线到此为止 |
-| 0.2.2-rc.1 | 最新版（0.7.x） | 已在 0.2.2-rc.1 上核对：整套测试通过、两行都能装载、卡片能渲染并能暂存写入。这条线声明 Node >= 24.9——在 22.23 上能启动，但上游不支持该运行时 |
-| 0.3.0-rc.1 | **0.7.6 或更高** | 0.3.0 把 `Session`/`SessionStore`/`canonicalHeader` 移到了 `@deepseek-ai/dsh-session-store`，并删掉了静态 `Session.create`；0.7.6 干脆不再导入这些类，改成用运行时真实会话的类去探测替换写法。已核对：该闭包上 218 个测试通过、两行都能装载、会话标记通过准入、卡片能渲染并能暂存写入 |
+| dsh | 装哪个 |
+|---|---|
+| 0.3.0-rc.1 / 0.3.0-rc.2 | 0.8.x |
+| 0.1.x / 0.2.x | 0.7.6（不再支持） |
 
-0.1.5 被单独划出来而不是"降级可用"：它早于卡片契约的两半。它的 web 宿主不提供 `configForms` 服务，没有表单可渲染、
-也就无处可存；它的 schemastery 早于 `.volatile()`，而那是把字段放上卡片的唯一条件。插件在那里仍然能加载、`/trim`
-仍然能用——客户端半边会检测到缺失的服务然后什么都不注册，而不是在页面里抛错——所以失败形态是"卡片悄悄不出现"，
-而不是启动报错。这是最不该让人去猜的一种失败，所以写在这里。
+0.3.0 挪动了 session 层：`Session`、`SessionStore`、`canonicalHeader` 住在 `@deepseek-ai/dsh-session-store`，
+静态 `Session.create` 被删，位置替换标记只剩一种写法（`{op: 'replace', startSeq, endSeq}`），系统提示词是 surface
+节点，引擎要求 **Node >= 24.22.3**。所以 0.8.0 删掉了旧线需要的全部垫片：替换写法探测、旧的 `header.system` 字段、
+旧的工具结果包装、schemastery 能力探测、旧 web 宿主的守卫，都不在了。只剩下一条代码路径，对着 0.3.x 真正发布的包测试。
 
-0.2.0 线上真正变化的是**保存路径**。0.1.7 时代的构建会把布尔值按字符串 `"true"` 暂存，`.volatile()` 过去会放行；
-0.2.0 按 schema 校验这次操作并带内拒绝——没有 HTTP 错误，console 也没有输出。**0.5.0** 修好了，它写的是正确类型的值。
-所以在拆分两行和改名之前，0.2.0 就已经需要 0.5.0 以上了。
+| Harness | `/trim` | 自动裁剪 | 应急裁剪 | `/context-tune preset` | 设置卡片 |
+|---|---|---|---|---|---|
+| 0.3.0-rc.1 / 0.3.0-rc.2 | ✅ | ✅ | ✅ | ✅ | ✅（两行各一张卡片） |
 
-**session format v4 下的标记来源。** 替换消息携带来源 kind `plugin:dsh-command-context-trim`——v4 要求的
-`plugin:<plugin id>` 形状——因为 0.1.7 的准入路径会拒绝已退休的 `{kind: 'plugin'}` 包装，报
-`format v4 message requires a producer-owned source kind`。
+这些对勾依赖的前提：
+
+- **自动调优到底在哪里生效（是量出来的，不是假设）。** 在 **web** profile 里，宿主平面收不到会话 agent 的生命周期
+  事件——agent 是在每个会话自己的 preset 领域里创建的——所以自动重调和 preset 定义同步在那里都不会触发：web
+  profile 只会记下启动时的那条拒绝，之后无论跑多少会话都没有动静。这也是 web 走**手动**流程的原因：
+  `/context-tune preset inplace` 写调优，`/context-tune preset check` 告诉你新增的路由何时让它过期，fork（或新会话）
+  才会应用它。自动路径对宿主平面真正拥有 agent 的 profile（headless、TUI）仍然有意义。
+
+**自动同步让 preset 定义保持最新，`check` 会说缺什么。** 打开 `autoTuneCompaction` 时，web profile 无法重调正在跑的
+会话（compaction 在它的 preset 领域里），所以插件只做这个平面允许的一件事：在第一个新会话上保持 preset **定义**同步
+——每个 preset id 每个进程只写一次，绝不阻塞回合——这样下一次 fork、新会话或重启时就已经是对的。
+`/context-tune preset check` 会直接报告差距：当前 preset 覆盖了多少条已配置路由，并对任何**未被覆盖且不高于 64K**
+的路由给出明确警告——在那里继承调优过的顶层会*启用*压力触发，也就是实测更慢的那套配置（压缩 15 → 24 次）。
+
+**要撤销调优，跑 `/context-tune reset`。** 它会删掉插件写进 profile patch 的标记块，让每个 preset 回落到自己的定义。
+不带参数时报告并删除全部；给 preset id 只删那一个；加 `check` 只报告不写。它按标记而不是按描述认自己的行，所以
+别的工具写的块会被列出来并原样保留。preset 锁仍然适用：和其他改动一样，删除对**新会话**生效，或对重启后的会话生效。
+
+**`/context-tune rescue <id>` 能把 preset id 消失的会话救回来。** `resolve()` 没有回退，所以绑定到某个被升级（或手工
+清理）删掉的 preset 的会话既不能恢复也不能 fork——而锁加上 `assertPresetUnchanged` 意味着它永远不能改指到别的 id。
+修复办法是让这个 id 重新可解析，这也正是决定它**是什么**的时刻：`/context-tune rescue <id>` 克隆一个 donor preset
+（`--from <preset>`，默认 `standard`），除非给 `--untuned`，否则会应用与 `/context-tune preset inplace` 相同的调优
+（压缩触发阈值加上推导出的裁剪阈值）。报告会明说克隆无法恢复什么：会话历史不依赖插件列表，但它的后续回合依赖，所以
+一个挂载了额外工具的 preset 不会从 donor 那里拿回它们。id 仍然存在时它会拒绝。
+
+**`/context-tune preset inplace` 省掉了挑选这一步。** 它不声明 `<base>-tuned`，而是为 base preset 自己的 id 写一条
+覆盖行（`- id: preset-standard` 加完整 `config:`），这正是 Web 编辑器持久化 preset 编辑的方式。新会话继续用
+`standard`，不需要任何 picker 操作就带上调优；同一条行也兼作升级中丢失自定义 preset 的会话的修复——重建这个 id 正是
+让那个会话重新可加载的原因（历史不依赖插件列表，只有后续回合依赖）。代价是随包 preset 自己的插件列表在这条行被删掉
+之前被遮蔽，而 `dsh` 每次升级都会覆盖随包副本。
+
+**已经开始过的对话会在进程重启时拿到调优。** preset **id** 是粘性的——它来自会话的 `agentPreset` 投影，
+`assertPresetUnchanged` 会拒绝换一个——但**id 背后的定义**每次 adopt 都会重新解析：`createOrAdopt` 和
+`resumeObserved` 都会调用 `composeAgent(presetForObservation(observation))` 并把新组合交给 `agents.resume`，
+`retain(id)` 返回的是**当前**定义激活的那一代。所以一个在编辑 preset 时没有在跑的会话，只要被恢复就拿到了调优——
+不需要 fork。
+
+fork 只在一种情况下值得：会话在定义改变时**还活着**。活着的 agent 绑定在它组合的那一代上，这个绑定让旧领域继续存活，
+编辑够不到它——fork（或等下次重启）。fork 出来的会话有新 id，和任何已开始的会话一样是锁定的（它继承父会话的
+`turn/start` 事件），这无害，因为它已经在跑调优后的值了。
 
 ## 设置卡片
 
@@ -452,7 +484,7 @@ totalTokens    = envelopeTokens + surfaceTokens
 
 ### 3. 压缩触发点（自动调优与 `/context-tune preset` 写入的值）
 
-镜像 `@deepseek-ai/dsh-compaction-basic` 的 `resolveCompactSpec`（按 dsh 0.1.7-rc.2 读取）：
+镜像 `@deepseek-ai/dsh-compaction-basic` 的 `resolveCompactSpec`（按 dsh 0.3.0 读取）：
 
 ```
 reservedCompletion = 该路由请求的 maxTokens      # 输出预留，从 request/header 读

@@ -5,6 +5,37 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
+### Changed
+
+- **dsh 0.3.x only.** Support for dsh 0.1.x and 0.2.x is dropped; the last release that loads there is 0.7.6, which
+  stays on npm and gets no further changes. The support boundary is now enforced rather than documented:
+
+  - `peerDependencies` pin every `@deepseek-ai/dsh-*` package to `>=0.3.0-rc.1 <0.4.0`, cordis to
+    `>=4.2.0 <5.0.0` and schemastery to `>=3.20.0 <4.0.0`. `@deepseek-ai/dsh-invariants` is gone from the list —
+    it stopped publishing after 0.2.0-rc.2 and the plugin never imported it — and `@deepseek-ai/dsh-session` is gone
+    because nothing in `lib/` imports it any more.
+  - devDependencies move from 0.1.2-rc.1 to **0.3.0-rc.1**, so the suite runs on the packages this release targets.
+  - `engines.node` is `>=24.22.3`, the floor dsh 0.3.0 declares. CI drops the Node 22 legs and the 0.1.2/0.1.5/`next`
+    harness matrix; it now runs Node 24 against 0.3.0-rc.1 and 0.3.0-rc.2.
+
+  With only one harness line to serve, the compatibility shims go too:
+
+  - **The replacement-shape probe is removed.** `lib/session-compat.js` is deleted; a trim writes
+    `{op: 'replace', startSeq, endSeq}` directly, the only shape session format v4 has ever accepted.
+  - **The legacy `header.system` field is no longer preserved** in the plugin's canonical header form — dsh 0.3.x
+    keeps the system prompt on the surface, so a stray `system` field is dropped instead of resurrected.
+  - **The 0.1.5-and-earlier tool-result wrapper is gone** from the in-place slim path, and the message is taken
+    straight from `session.deriveEventMessage()`.
+  - **The schemastery capability probe and the older-web-host guard are gone**: 0.3.x always has `.volatile()` and
+    always serves `configForms`/`slots`/`locale`.
+  - Test fixtures build detached sessions only through the data-backed path (`Session.fromData` over
+    `ArraySessionData`), because 0.3.0 removed the static `Session.create`.
+
+  Verified on dsh 0.3.0-rc.1: the whole suite (211 tests), both rows compose, the session marker passes admission,
+  the generated preset artifact parses, and an isolated web instance renders the card and stages a write.
+
 ## [0.7.6] - 2026-12-13
 
 ### Fixed

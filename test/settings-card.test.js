@@ -118,7 +118,7 @@ test('the client entry id matches the loader row id, which is what the page keys
 	assert.match(clientSource, /whileServed\(\[row\.rowId\]/u, 'each card must be gated on its own row namespace');
 });
 
-test('the card follows the 0.1.7 contract: summary one-liner, shared body, no own frame', () => {
+test('the card follows the harness card contract: summary one-liner, shared body, no own frame', () => {
 	// The harness serves client halves as classic scripts that must register
 	// themselves through the module loader; a plain ESM file is fetched and rejected.
 	assert.match(clientSource, /window\.__ModuleLoader__\.load\(\{/u);
@@ -130,13 +130,12 @@ test('the card follows the 0.1.7 contract: summary one-liner, shared body, no ow
 	assert.match(clientSource, /view === 'summary'\) return t\(role === 'tuning' \? 'tuneDescription' : 'description'\)/u,
 		"each row returns its OWN one-liner: the page falls back to it for a row with no meta.description");
 	// The row slot, keyed `<package>#<row id>` — the contract for a third-party bundle. `plugins.item` is the
-	// official slot: a card parked there still renders, but mislabelled under "Official" and, measured on 0.2.0,
-	// refused on save. The key fails silently if wrong, so all three pieces are asserted.
+	// official slot: a card parked there still renders, but mislabelled under "Official" and refused on save. The key fails silently if wrong, so all three pieces are asserted.
 	assert.match(clientSource, /name: 'plugins\.row\.config'/u);
 	assert.match(clientSource, /key: rowConfigKey\(row\.rowId\)/u);
 	assert.match(clientSource, /const rowConfigKey = \(rowId\) =>/u);
 	// The card declares each field with the type it must be written as, and parses on save: a boolean staged as the
-	// string "true" is refused in band on 0.2.0, which is why the primitives' text-staging model is not used here.
+	// string "true" is refused in band, which is why the primitives' text-staging model is not used here.
 	assert.match(clientSource, /key: 'autoTuneCompaction', kind: 'boolean'/u);
 	assert.match(clientSource, /key: 'compactionTargetRatio', kind: 'number'/u);
 	assert.match(clientSource, /key: 'prunerThresholdChars', kind: 'pruner'/u);
@@ -146,7 +145,6 @@ test('the card follows the 0.1.7 contract: summary one-liner, shared body, no ow
 	assert.match(clientSource, /numeric: true/u, 'the ratio is a numeric field');
 	assert.equal(/createElement\('li'/u.test(clientSource), false, 'the platform supplies the card frame');
 	assert.equal(/slots\.register\([^)]*header/u.test(clientSource), false, 'no doubled card header');
-	assert.match(clientSource, /if \(ctx\.configForms === undefined \|\| ctx\.slots === undefined/u, 'older web hosts get no registration at all');
 });
 
 test('the two names are one family: the row and the command share the context-tune stem', () => {
