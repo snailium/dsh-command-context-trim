@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, deriveEventMessage } from '@deepseek-ai/dsh-session';
+import { Session, deriveEventMessage, createSession } from './session-api.js';
 import { registerAutoTrim } from '../lib/auto-trim.js';
 import { resolveConfig } from '../lib/config.js';
 
@@ -26,7 +26,7 @@ const taskMessage = (text) => createUserMessage({ content: [{ type: 'text', text
 
 /** One task statement plus fat assistant/tool-result pairs on the surface. */
 function buildSession(pairs = 8) {
-	const session = Session.create('auto-trim-test');
+	const session = createSession('auto-trim-test');
 	session.append('user/message', taskMessage('Build the thing.'), { surfaceOp: 'append' });
 	for (let turn = 1; turn <= pairs; turn += 1) {
 		session.append('turn/start', { turn });
@@ -416,7 +416,7 @@ test('every automatic-trim decision is logged at warn, so it survives the defaul
 
 /** One open turn whose tool result alone exceeds the in-place prune threshold. */
 function buildHugeToolResultSession() {
-	const session = Session.create('auto-trim-prune');
+	const session = createSession('auto-trim-prune');
 	session.append('user/message', taskMessage('read the big file'), { surfaceOp: 'append' });
 	session.append('turn/start', { turn: 1 });
 	session.append('step/start', { turn: 1, step: 1 });
@@ -510,7 +510,7 @@ test('falls back to a span elision only when slimming in place is not enough', a
 
 /** A surface whose only freeable mass sits inside the head protection. */
 function buildHeadHeavySession() {
-	const session = Session.create('auto-trim-emergency');
+	const session = createSession('auto-trim-emergency');
 	// Head-protected (protectHeadNodes 1): the only large node on the surface.
 	session.append('user/message', taskMessage('T'.repeat(30_000)), { surfaceOp: 'append' });
 	// The newest human instruction is the anchor and stays untouchable.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, canonicalHeader, deriveEventMessage } from '@deepseek-ai/dsh-session';
+import { Session, canonicalHeader, deriveEventMessage, createSession } from './session-api.js';
 import {
 	CALIBRATION_MIN_SAMPLES,
 	createCalibration,
@@ -106,7 +106,7 @@ test('a trim against an unmeasured route falls back to the session route', () =>
 
 /** A session whose last request carried a header and one assistant message. */
 function sessionWithRequest({ provider = 'p', model = 'm', tools = [] } = {}) {
-	const session = Session.create('calibration-test');
+	const session = createSession('calibration-test');
 	session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'task' }], source: { kind: 'user' } }), {
 		surfaceOp: 'append'
 	});

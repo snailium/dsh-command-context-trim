@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, SessionStore, canonicalHeader } from '@deepseek-ai/dsh-session';
+import { Session, SessionStore, canonicalHeader, createSession } from './session-api.js';
 import { resolveConfig } from '../lib/config.js';
 import { apply as applyPlugin } from '../lib/index.js';
 import { registerTruncationHint, stopReasonOf } from '../lib/truncation-hint.js';
@@ -90,7 +90,7 @@ async function publish(listeners, session, event) {
  * context window, and a body of a known size.
  */
 function buildSession({ provider = 'p', model = 'm', maxTokens = 32768, contextWindow = 262144, bodyChars = 40000 } = {}) {
-	const session = Session.create('truncation-hint');
+	const session = createSession('truncation-hint');
 	session.append(
 		'user/message',
 		createUserMessage({ content: [{ type: 'text', text: 'x'.repeat(bodyChars) }], source: { kind: 'user' } }),
@@ -225,7 +225,7 @@ test('the hint is written even though the event arrives inside a real commit bou
 	const ctx = new Context();
 	ctx.sessionProjections = { register: () => () => undefined };
 	const store = new SessionStore(ctx, {});
-	const session = Session.create('hint-commit-boundary');
+	const session = createSession('hint-commit-boundary');
 	store.enter(session);
 	// 0.2.2 refuses appends to a store-owned session until its creation announcement
 	// completes; older lines accept them straight after `enter`.

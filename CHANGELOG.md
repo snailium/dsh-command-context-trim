@@ -5,6 +5,44 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-13
+
+### Fixed
+
+- **The plugin loads and works on dsh 0.3.0.** 0.3.0 split the session layer: `Session`,
+  `SessionStore` and `canonicalHeader` moved from `@deepseek-ai/dsh-session` to the new
+  `@deepseek-ai/dsh-session-store`, the old module stopped exporting them, and the static
+  `Session.create` factory was removed. This plugin imported `Session` (for its replacement-shape
+  probe) and `canonicalHeader` (to re-price a request under another route), so it failed at import
+  time on that line — the module never loaded, which means `/trim`, the automatic trim and the card
+  were all gone.
+
+  Both dependencies are gone rather than re-pointed at the new package, because a static import of
+  either name breaks on one line or the other:
+
+  - **The replacement-shape probe now runs on the live session's own class.** A trim is always handed
+    a real session, so `session.constructor` is the running harness's class by definition — no
+    package resolution to guess, and no second copy of a session class to disagree with. Lines that
+    still have the static factory (0.1.x, 0.2.x) are probed exactly as before; 0.3.0, which removed
+    the factory, gets the modern keys, the only shape it has ever written.
+  - **`canonicalHeader` is now owned by the plugin.** It is six lines of pure normalization, identical
+    in 0.2.2 and 0.3.0, and it now lives in `lib/request-header.js`. The one historical difference is
+    preserved: 0.1.2 kept the system prompt on the header, so a present `system` field is kept, which
+    is the union of the two shapes and a no-op on every line that carries none.
+
+  The plugin's runtime now imports only `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-compaction` and
+  `schemastery` — nothing that has moved between lines.
+
+  Verified against the published 0.3.0-rc.1 closure: the whole suite passes (218 tests), both rows
+  compose (`dsh --dump-config`), the session-marker admission check accepts the marker this version
+  writes, the generated preset artifact still parses through the harness's own YAML stack, and an
+  isolated web instance renders the card's full form and stages a write that lands in the profile
+  patch. The test suite builds detached sessions through a small resolver that uses the old static
+  factory where it exists and the new array-backed data path where it does not, plus the two
+  projection states it reads.
+
+  Note the line's runtime floor: 0.3.0 requires Node >= 24.22.3.
+
 ## [0.7.5] - 2026-11-04
 
 ### Changed

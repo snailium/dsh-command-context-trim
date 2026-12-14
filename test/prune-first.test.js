@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session } from '@deepseek-ai/dsh-session';
+import { Session, createSession } from './session-api.js';
 import { TRIM_MARKER, measureContent, pruneContent, shrinkOversizedToolResults } from '../lib/prune-first.js';
 import { replaceKeys, replacementOp } from '../lib/session-compat.js';
 import { resolveConfig } from '../lib/config.js';
@@ -19,7 +19,7 @@ function resultText(message) {
 
 /** One open turn/step holding a task, an assistant tool call and one tool result. */
 function buildSession(resultChars = 30_000) {
-	const session = Session.create('prune-first-test');
+	const session = createSession('prune-first-test');
 	session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'task' }], source: { kind: 'user' } }), { surfaceOp: 'append' });
 	session.append('turn/start', { turn: 1 });
 	session.append('step/start', { turn: 1, step: 1 });
@@ -103,7 +103,7 @@ test('shrinks an oversized tool result in place, preserving the call pairing and
 	assert.deepEqual([...claim.data.shadowedSeqs], [seq]);
 	assert.equal(claim.data.shadowedTokenCount, stubContext().tokenMeter.estimateMessage(before.data.message));
 	assert.equal(replacement.type, 'tool/result');
-	assert.deepEqual(replacement.surfaceOp, replacementOp(replaceKeys(), seq, seq));
+	assert.deepEqual(replacement.surfaceOp, replacementOp(replaceKeys(session), seq, seq));
 	assert.deepEqual([...replacement.sourceEventSeqs], [seq]);
 	// Complete event data except content: the tool call keeps its result, same step.
 	assert.equal(replacement.data.turn, before.data.turn);

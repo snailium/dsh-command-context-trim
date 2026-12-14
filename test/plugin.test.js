@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, canonicalHeader, deriveEventMessage } from '@deepseek-ai/dsh-session';
+import { Session, canonicalHeader, deriveEventMessage, createSession } from './session-api.js';
 import { apply as applyPlugin } from '../lib/index.js';
 
 /** Heuristic price of one surface node, standing in for the token meter's own /4 estimate. */
@@ -61,7 +61,7 @@ const taskMessage = (text) => createUserMessage({ content: [{ type: 'text', text
 
 /** A conversation whose surface is one task statement plus fat assistant/tool-result pairs. */
 function buildSession(pairs = 8) {
-	const session = Session.create('plugin-test');
+	const session = createSession('plugin-test');
 	session.append('user/message', taskMessage('Build the thing and report back.'), { surfaceOp: 'append' });
 	for (let turn = 1; turn <= pairs; turn += 1) {
 		session.append(

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, canonicalHeader } from '@deepseek-ai/dsh-session';
+import { Session, canonicalHeader, createSession } from './session-api.js';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
 import { apply as applyPlugin } from '../lib/index.js';
 import { currentCalibration, factorForRoute, knownRoutes, saveCalibration } from '../lib/calibrate-runtime.js';
@@ -91,7 +91,7 @@ function publish(listeners, session, event) {
  * per token.
  */
 function buildSession({ pairs = 8, requests = 3, density = 2.4, provider = 'p', model = 'm' } = {}) {
-	const session = Session.create('calibration-integration');
+	const session = createSession('calibration-integration');
 	session.append(
 		'user/message',
 		createUserMessage({ content: [{ type: 'text', text: 'Build the thing and report back.' }], source: { kind: 'user' } }),

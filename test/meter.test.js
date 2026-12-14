@@ -3,7 +3,7 @@ import test from 'node:test';
 import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Session } from '@deepseek-ai/dsh-session';
+import { Session, createSession } from './session-api.js';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
 import { applyTrim, createMarkerMessage, provisionalMarker } from '../lib/apply.js';
 import { replaceKeys } from '../lib/session-compat.js';
@@ -29,7 +29,7 @@ const taskMessage = () =>
 
 /** Real turn/step brackets matter: the meter folds assistant messages by step. */
 function buildSession(pairs = 8) {
-	const session = Session.create('meter-test');
+	const session = createSession('meter-test');
 	session.append('user/message', taskMessage(), { surfaceOp: 'append' });
 	for (let turn = 1; turn <= pairs; turn += 1) {
 		session.append('turn/start', { turn });
@@ -109,7 +109,7 @@ test('the planner cuts the same span the meter prices', () => {
 	});
 	assert.equal(plan.kind, 'span');
 	assert.equal(plan.startSeq, measurement.nodes[plan.startIndex].seq);
-	applyTrim(session, plan, createMarkerMessage(plan, 'x', 8000), replaceKeys());
+	applyTrim(session, plan, createMarkerMessage(plan, 'x', 8000), replaceKeys(session));
 	assert.ok(meter.measure(session).totalTokens < measurement.totalTokens);
 });
 
@@ -145,7 +145,7 @@ test('a restarted process re-measures the trimmed conversation identically', asy
 
 	// A fresh meter folding the same — now replayed — log must reach the same
 	// number. This is the property the shadow-price claim exists for.
-	const replay = Session.create('meter-test', session.snapshotEvents(), session.header);
+	const replay = createSession('meter-test', session.snapshotEvents(), session.header);
 	assert.deepEqual([...replay.surface.nodes], [...session.surface.nodes]);
 	const { meter: replayMeter } = meterFor();
 	assert.equal(replayMeter.measure(replay).totalTokens, live, 'replay accounting drifted from the live meter');
@@ -163,7 +163,7 @@ test('a second trim leaves the meter consistent with the surface again', async (
 	assert.ok(final.totalTokens < midway);
 	assert.deepEqual(final.nodes.map((node) => node.seq), [...session.surface.nodes]);
 
-	const replay = Session.create('meter-test', session.snapshotEvents(), session.header);
+	const replay = createSession('meter-test', session.snapshotEvents(), session.header);
 	const { meter: replayMeter } = meterFor();
 	assert.equal(replayMeter.measure(replay).totalTokens, final.totalTokens);
 });

@@ -2,7 +2,7 @@
 
 [English →](README.md)
 
-<!-- synced-with-readme: 0.7.5 -->
+<!-- synced-with-readme: 0.7.6 -->
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 增加一个**不调用任何模型**的 `/trim`：
 在真正溢出之前，把对话里最旧、最不重要的一段上下文裁掉，让会话能切到**窗口更小的模型**上继续跑；同时可以按路由
@@ -251,6 +251,7 @@ commit 内部，在那里 append 会被直接拒绝；晚一拍也顺带让回�
 | 0.2.1-rc.2 | 最新版（0.6.x） | 已在 0.2.1-rc.2 上核对：本插件依赖的 API 没有变化，两行都能加载，两张卡片都能渲染 |
 | 0.2.1-rc.5 | 最新版（0.7.x） | 生产在跑的版本；0.2.1 线到此为止 |
 | 0.2.2-rc.1 | 最新版（0.7.x） | 已在 0.2.2-rc.1 上核对：整套测试通过、两行都能装载、卡片能渲染并能暂存写入。这条线声明 Node >= 24.9——在 22.23 上能启动，但上游不支持该运行时 |
+| 0.3.0-rc.1 | **0.7.6 或更高** | 0.3.0 把 `Session`/`SessionStore`/`canonicalHeader` 移到了 `@deepseek-ai/dsh-session-store`，并删掉了静态 `Session.create`；0.7.6 干脆不再导入这些类，改成用运行时真实会话的类去探测替换写法。已核对：该闭包上 218 个测试通过、两行都能装载、会话标记通过准入、卡片能渲染并能暂存写入 |
 
 0.1.5 被单独划出来而不是"降级可用"：它早于卡片契约的两半。它的 web 宿主不提供 `configForms` 服务，没有表单可渲染、
 也就无处可存；它的 schemastery 早于 `.volatile()`，而那是把字段放上卡片的唯一条件。插件在那里仍然能加载、`/trim`
@@ -410,6 +411,10 @@ headless 的前后对比：`thresholdChars: 32768`、`compaction/prune` **17 →
 
 0.7.2 起还有两项新证据在表里：输出预留（预算会预留路线自己的输出额度，4 个测试）和截断提示（length 截断的成因
 分得清、只提示不裁剪，7 个测试，其中一个跑在真实的 `SessionStore` commit 边界上）。
+
+0.7.6 是对 dsh 0.3.0-rc.1 的兼容修复：那版把 `Session`/`SessionStore`/`canonicalHeader` 移到了
+`@deepseek-ai/dsh-session-store` 并删掉静态 `Session.create`。插件不再导入这些类，整套 218 个测试在该闭包上通过，
+会话标记准入、组合、预置产物、隔离实例里的卡片渲染与暂存写入也都验过。
 
 ## 许可证
 

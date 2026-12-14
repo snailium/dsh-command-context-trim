@@ -401,6 +401,7 @@ serves both.
 | 0.2.1-rc.2 | latest (0.6.x) | verified against 0.2.1-rc.2: no API change this plugin depends on, both rows load and both cards render |
 | 0.2.1-rc.5 | latest (0.7.x) | what production runs; the 0.2.1 line ends here |
 | 0.2.2-rc.1 | latest (0.7.x) | verified against 0.2.2-rc.1: the whole suite passes, both rows compose, the card renders and stages a write. The line declares Node >= 24.9 — it boots on 22.23 but that runtime is not supported upstream |
+| 0.3.0-rc.1 | **0.7.6 or later** | 0.3.0 moved `Session`/`SessionStore`/`canonicalHeader` to `@deepseek-ai/dsh-session-store` and removed the static `Session.create`; 0.7.6 stops importing those classes entirely and probes the replacement shape on the live session's own class. Verified: 218 tests on that closure, both rows compose, the session marker passes admission, and the card renders and stages a write |
 
 Why 0.1.5 is fenced off rather than merely degraded: 0.1.5 predates both halves of the card contract. Its web host
 serves no `configForms` service, so there is no form to render and nothing to save into, and its schemastery predates
@@ -868,6 +869,7 @@ releases go out through `.github/workflows/publish.yml`, which is manual-only (`
 | **Calibration integration against the real `dsh-token-meter`**: a session whose real prompt is over the window is trimmed where the uncalibrated planner reports a fit; an anchored request is never priced below what the provider already charged; the learned factor recovers the density the provider charged (2.400 ± 0.05); the table survives a restart; the repeat-overflow ceiling is derived from the real failing size; the budget reserves the route's output allowance | ✅ 8 tests |
 | **Output reserve**: the budget reserves the route's own allowance (the request's `maxTokens`, else the adapter's `defaultMaxTokens`) on top of the configured floor, and the trim's report names it | ✅ 4 tests |
 | **Truncation hint**: a length stop is reported with the request size and the window, the over-budget and within-budget causes are told apart, one hint per episode, nothing is ever trimmed, the append survives a real `SessionStore` commit boundary, and the provider's own count wins over the plugin's prior | ✅ 7 tests |
+| **dsh 0.3.0-rc.1**: the whole suite on the published closure, the marker admission check, the composed rows, the preset artifact and a live isolated card render + staged write | ✅ 218 tests and all four artifact checks |
 | **Calibration end to end in an isolated dsh 0.2.0-rc.2** (own `DSH_HOME`, port 3091, mock provider whose tokenizer is twice as dense as dsh's assumption): the factor is learned from the provider's `usage` and persisted to `<profile>/context-trim-calibration.json` | ✅ learned 2.015–2.052 against a mock density of 2.0 |
 | Same instance, the decisive A/B — the same session and the same window, with and without the learned factor | ✅ uncalibrated: "Already within budget: ~6791 / 11527 … Nothing to trim"; calibrated: "frees ~0 of the ~2408 tokens needed" (13 896 real tokens, 6 791 estimated) |
 
