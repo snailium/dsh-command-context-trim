@@ -5,6 +5,23 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **`/trim` no longer reserves an output allowance the target route will never carry.** The allowance was read from
+  the request header rewritten for the pricing target, which names the target route by construction — so the logged
+  allowance of whatever route the session last used always looked like it had actually been sent on the target. A
+  session whose last request came from a route with a large adapter-materialized `maxTokens` (e.g. 131072) could not
+  be trimmed to a smaller-window target at all: `budgetFor` threw "reserving 131072 tokens for the output leaves no
+  room inside the 131072-token window", and with the automatic trim hitting the same arithmetic, a failed model
+  switch left the session with no way out but an explicit budget (`/trim 32k`).
+
+  The allowance now comes from the session's **logged** header, and a header's allowance only counts when it survives
+  the model switch — the rule dsh's own `requestProposal` and `switchedHeader` apply: an allowance the previous
+  route's adapter materialized (`adapterDefaults.maxTokens`) is dropped on the switch and the target route's own
+  default applies instead, while an explicitly configured allowance survives the switch and is reserved for any
+  target. `test/trim-target-regression.test.js` reproduces the original deadlock end to end (real token meter,
+  pending switch to a smaller-window target); `test/target.test.js` pins the three carry-over cases.
+
 ## [0.8.1] - 2026-12-14
 
 ### Added

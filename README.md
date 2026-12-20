@@ -817,7 +817,7 @@ releases go out through `.github/workflows/publish.yml`, which is manual-only (`
 | **Tokenizer calibration, measured on a production session** (2 805 requests, 5 routes, replayed through the token meter's own fold): the provider/meter ratio per route | ✅ 1.013–1.324, per-route medians 1.16–1.32 |
 | **Calibration unit tests**: p90-not-mean, the floor at 1.0, the 3-sample bootstrap, the sample window, the route key, the envelope price, a corrupt snapshot ignored | ✅ 17 tests |
 | **Calibration integration against the real `dsh-token-meter`**: a session whose real prompt is over the window is trimmed where the uncalibrated planner reports a fit; an anchored request is never priced below what the provider already charged; the learned factor recovers the density the provider charged (2.400 ± 0.05); the table survives a restart; the repeat-overflow ceiling is derived from the real failing size; the budget reserves the route's output allowance | ✅ 8 tests |
-| **Output reserve**: the budget reserves the route's own allowance (the request's `maxTokens`, else the adapter's `defaultMaxTokens`) on top of the configured floor, and the trim's report names it | ✅ 4 tests |
+| **Output reserve**: the budget reserves the route's own allowance (the request's `maxTokens` when it survives the model switch, else the adapter's `defaultMaxTokens`) on top of the configured floor, an adapter-materialized allowance from another route is never reserved, and the trim's report names it | ✅ 7 tests |
 | **Truncation hint**: a length stop is reported with the request size and the window, the over-budget and within-budget causes are told apart, one hint per episode, nothing is ever trimmed, the append survives a real `SessionStore` commit boundary, and the provider's own count wins over the plugin's prior | ✅ 7 tests |
 | **dsh 0.3.0-rc.1**: the whole suite on the published closure, the marker admission check, the composed rows, the preset artifact and a live isolated card render + staged write | ✅ 218 tests and all four artifact checks |
 | **Calibration end to end in an isolated dsh 0.2.0-rc.2** (own `DSH_HOME`, port 3091, mock provider whose tokenizer is twice as dense as dsh's assumption): the factor is learned from the provider's `usage` and persisted to `<profile>/context-trim-calibration.json` | ✅ learned 2.015–2.052 against a mock density of 2.0 |
@@ -837,19 +837,28 @@ Every number this plugin computes, with the defaults it starts from. Token-to-ch
 ### 1. The trim budget (what `/trim` fits the surface into)
 
 ```
-allowance = max(route.defaultMaxTokens,        # the route's own output allowance
-                the logged header's maxTokens) # the allowance this session actually asks for
-reserve  = max(reserveOutputTokens, allowance) # reserveOutputTokens: 8192, a floor
-usable   = contextWindow − reserve
-budget   = max(1, floor(usable × targetRatio)) # targetRatio: 0.9
-retain   = max(minTailTokens,                          # minTailTokens: 2048
-              floor(contextWindow × retainRatio))      # retainRatio: 0.16
+allowance = max(route.defaultMaxTokens,              # the route's own output allowance
+                header maxTokens when it             # the allowance this session actually asks for
+                survives the model switch)
+reserve   = max(reserveOutputTokens, allowance)      # reserveOutputTokens: 8192, a floor
+usable    = contextWindow − reserve
+budget    = max(1, floor(usable × targetRatio))      # targetRatio: 0.9
+retain    = max(minTailTokens,                       # minTailTokens: 2048
+              floor(contextWindow × retainRatio))    # retainRatio: 0.16
 ```
 
 The reserve is the route's whole output allowance, not a guess: a request plus the
 output it may produce has to fit the window, or the provider refuses the request
 (`context window exceeds limit`) — and a reasoning model spends that allowance
 before it writes anything.
+
+The logged header's allowance only counts when it survives the model switch: dsh
+drops an allowance the previous route's adapter materialized (`adapterDefaults.maxTokens`)
+and the target route's own default applies instead, while an explicitly configured
+allowance survives the switch and is reserved for any target. Comparing the header
+against a target-rewritten one instead would make every logged allowance look like it
+was actually sent on the target — a session whose last request came from a route with
+a large `maxTokens` then could not be trimmed to a smaller-window target at all.
 
 `/trim <budget>` (e.g. `/trim 32k`) replaces `budget` outright; `budgetCeiling` then takes
 `min(budget, ceiling)` when the automatic path has to come in under a specific number.

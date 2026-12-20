@@ -466,17 +466,23 @@ MIT
 ### 1. 裁剪预算（`/trim` 把请求面塞进多少）
 
 ```
-allowance = max(route.defaultMaxTokens,        # 路线自己声明的输出额度
-                the logged header's maxTokens) # 本次会话实际请求的额度
-reserve  = max(reserveOutputTokens, allowance) # reserveOutputTokens: 8192，是下限
-usable   = contextWindow − reserve
-budget   = max(1, floor(usable × targetRatio)) # targetRatio: 0.9
-retain   = max(minTailTokens,                           # minTailTokens: 2048
-              floor(contextWindow × retainRatio))      # retainRatio: 0.16
+allowance = max(route.defaultMaxTokens,              # 路线自己声明的输出额度
+                header maxTokens when it             # 本次会话实际请求的额度
+                survives the model switch)
+reserve   = max(reserveOutputTokens, allowance)      # reserveOutputTokens: 8192，是下限
+usable    = contextWindow − reserve
+budget    = max(1, floor(usable × targetRatio))      # targetRatio: 0.9
+retain    = max(minTailTokens,                       # minTailTokens: 2048
+              floor(contextWindow × retainRatio))    # retainRatio: 0.16
 ```
 
 预留的是路线**全部**的输出额度，而不是猜出来的：请求加上它可能生成的输出必须装得进窗口，否则服务端直接拒绝
 （`context window exceeds limit`）；推理模型更是在写出正文之前就把这段额度花掉了。
+
+日志请求头里的额度只有在**熬过模型切换**时才算数：DSH 会把上一条路由的适配器物化出来的额度
+（`adapterDefaults.maxTokens`）在切换时丢弃，改按目标路由自己的默认值预留；显式配置的额度则会跟着切换
+保留下来，对任何目标都要预留。反过来，如果拿改写过的请求头去做比较，每条日志额度都会被当成"实际发在
+目标路由上"——上一条路由带着大 `maxTokens` 的会话，就再也裁不进小窗口的目标了。
 
 ### 2. 规划器在比较什么
 
