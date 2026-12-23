@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-23
+
 ### Fixed
 
 - **`/trim` no longer reserves an output allowance the target route will never carry.** The allowance was read from
@@ -1191,7 +1193,18 @@ All notable changes to this project are documented here. This project adheres to
   content stays in the durable session log. v1 has no `/untrim`.
 - Requires a harness that exposes `ctx.commands`, `ctx.tokenMeter`, and `ctx.llm` (DeepSeek Harness 0.1.2-rc.1 or later).
 
-[Unreleased]: https://github.com/snailium/dsh-command-context-trim/compare/v0.6.6...HEAD
+[Unreleased]: https://github.com/snailium/dsh-command-context-trim/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/snailium/dsh-command-context-trim/compare/v0.8.1...v0.8.2
+[0.8.1]: https://github.com/snailium/dsh-command-context-trim/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.6...v0.8.0
+[0.7.6]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.5...v0.7.6
+[0.7.5]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.4...v0.7.5
+[0.7.4]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.3...v0.7.4
+[0.7.3]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.2...v0.7.3
+[0.7.2]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.1...v0.7.2
+[0.7.1]: https://github.com/snailium/dsh-command-context-trim/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/snailium/dsh-command-context-trim/compare/v0.6.7...v0.7.0
+[0.6.7]: https://github.com/snailium/dsh-command-context-trim/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/snailium/dsh-command-context-trim/compare/v0.6.5...v0.6.6
 [0.6.5]: https://github.com/snailium/dsh-command-context-trim/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/snailium/dsh-command-context-trim/compare/v0.6.3...v0.6.4
