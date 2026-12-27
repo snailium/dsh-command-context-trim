@@ -144,8 +144,73 @@ test('cordis: without prepend the earlier registration wins (why prepend is requ
 
 test('the plugin registers its overflow listener prepended', () => {
 	const { entries } = captureContext({});
-	const entry = entries('agent/request-error')[0];
-	assert.equal(entry.options?.prepend, true);
+	for (const event of ['agent/request-finish', 'agent/request-error']) {
+		const entry = entries(event)[0];
+		assert.equal(entry.options?.prepend, true, `${event} must be prepended so the trim runs before compaction`);
+	}
+});
+
+// dsh 0.4.x finishes every attempt through `agent/request-finish` with a `reason`.
+const finishError = (code = 'CONTEXT_WINDOW_EXCEEDED') => ({
+	kind: 'error',
+	failure: { code }
+});
+
+test('it trims a dsh 0.4 capture wall through agent/request-finish', async () => {
+	const { listener } = captureContext({ maxAutoTrimRetries: 1 });
+	const session = buildSession();
+	const agent = stubAgent(session);
+	const generation = session.surface.replaceGeneration;
+	let nexted = false;
+	const action = await listener('agent/request-finish').listener(
+		{ agent, reason: finishError(), signal: new AbortController().signal },
+		() => {
+			nexted = true;
+			return undefined;
+		}
+	);
+	assert.deepEqual(action, { kind: 'retry' });
+	assert.equal(nexted, false, 'the chain (compaction summarisation) must not run after a successful trim');
+	assert.ok(session.surface.replaceGeneration > generation, 'the surface must actually shrink');
+});
+
+test('request-finish leaves every other finish reason to the chain', async () => {
+	const { listener } = captureContext({});
+	const session = buildSession();
+	const agent = stubAgent(session);
+	const seq = session.seq;
+	let calls = 0;
+	const next = () => {
+		calls += 1;
+		return undefined;
+	};
+	const aborted = new AbortController();
+	aborted.abort();
+	const payloads = [
+		{ agent, reason: { kind: 'stop' }, signal: new AbortController().signal },
+		{ agent, reason: { kind: 'tool-calls' }, signal: new AbortController().signal },
+		{ agent, reason: { kind: 'max-tokens', maxTokens: 100 }, signal: new AbortController().signal },
+		{ agent, reason: finishError('RATE_LIMIT'), signal: new AbortController().signal },
+		{ agent, reason: { kind: 'aborted', failure: { code: 'ABORTED' } }, signal: new AbortController().signal },
+		{ agent, reason: finishError(), signal: aborted.signal }
+	];
+	for (const payload of payloads) await listener('agent/request-finish').listener(payload, next);
+	assert.equal(calls, payloads.length);
+	assert.equal(session.seq, seq, 'nothing may be trimmed');
+});
+
+test('request-finish takes the emergency trim when downstream compaction cannot recover', async () => {
+	const { listener } = captureContext({});
+	const session = buildHeadHeavySession();
+	const agent = stubAgent(session);
+	const generation = session.surface.replaceGeneration;
+	const action = await listener('agent/request-finish').listener(
+		{ agent, reason: finishError(), signal: new AbortController().signal },
+		() => undefined
+	);
+	assert.deepEqual(action, { kind: 'retry' });
+	assert.ok(session.surface.replaceGeneration > generation);
+	assert.ok(hasUserMessageReplacement(session));
 });
 
 // ── the handler's behaviour ─────────────────────────────────────────────────

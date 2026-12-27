@@ -18,10 +18,10 @@ jobs:
       matrix:
         # dsh 0.3.x requires Node >= 24.22.3, so that is the only runtime line tested.
         node: ['24']
-        # 0.8.0 supports dsh 0.3.x only. The pinned devDependency is 0.3.0-rc.1 (this
-        # leg runs the packages npm ci installed); the second leg swaps in the newest
-        # published 0.3.x closure. Bump both together when the line moves.
-        harness: ['0.3.0-rc.1', '0.3.0-rc.2']
+        # 0.9.0 supports dsh 0.3.x and 0.4.x. The pinned devDependency is 0.3.0-rc.1
+        # (this leg runs the packages npm ci installed); the other legs swap in the
+        # published 0.3.0-rc.2 and 0.4.0-rc.1 closures. Bump when a line moves.
+        harness: ['0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-rc.1']
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

@@ -5,6 +5,33 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- **dsh 0.4.0-rc.1 support beside 0.3.x.** The automatic overflow trim moves to dsh 0.4's
+  `agent/request-finish` waterfall (which reports every finished attempt, with `reason.failure` carrying the
+  normalized error) while still registering the dsh 0.3 `agent/request-error` listener; one handler serves both lines.
+  The peer range widens to `@deepseek-ai/dsh-* >=0.3.0-rc.1 <0.5.0`, `dsh.compatibility.dshReleases` lists 0.4.0-rc.1,
+  and CI runs the suite against the 0.4.0-rc.1 closure as well.
+
+- **The compaction tuning arithmetic now mirrors both lines.** dsh 0.4 changed the defaults and the formula:
+  `thresholdRatio` 0.9 (was 0.8), `headroomTokens` 32768 (was 65536), the pressure budget no longer subtracts the
+  output reserve (`contextWindow − headroomTokens`), retention defaults to quoting recent dialogue
+  (`quoteRatio`/`quoteTokens`) unless `retainTail` is set, and a policy whose summary room above the trigger cannot
+  reach `minSummaryTokens` is rejected. The planner reports the trigger each line reaches when they differ, and when
+  no summarization route is configured it lowers a tight route's own `maxTokens` to the fitted summary cap so the
+  generated preset stays loadable on 0.4 (and on 0.3, which accepts the same policy key). Notes now name the dsh line
+  for each trigger. `test/compaction-config-compat.test.js` loads the generated config into the installed
+  `dsh-compaction-basic` and validates every route policy on whichever closure the suite runs against.
+
+### Changed
+
+- **The `/context-tune` trigger, route list and coverage diagnostics account for dsh 0.4.** The coverage warning
+  flags routes where either line's stock headroom leaves no pressure trigger (message budget ≤ 65536 on 0.3, window
+  ≤ 32768 on 0.4). The per-policy `maxTokens` is rendered into generated preset YAML and recorded in the tuned
+  session event.
+
 ## [0.8.2] - 2026-12-23
 
 ### Fixed

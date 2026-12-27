@@ -42,7 +42,7 @@ const CONFIG = {
 	summarizationModel: 'deepseek-v4.1-flash',
 	modelPolicies: [
 		{ provider: 'b70-sycl', model: '/models/Qwen3.8-27B-Q4_K_M.gguf', thresholdRatio: 0.8, headroomTokens: 9831 },
-		{ provider: 'bonsai-8gb', model: '/home/gwang/bonsai2/models/mtp-lean.gguf', thresholdRatio: 0.8, headroomTokens: 0 }
+		{ provider: 'bonsai-8gb', model: '/home/gwang/bonsai2/models/mtp-lean.gguf', thresholdRatio: 0.8, headroomTokens: 0, maxTokens: 6144 }
 	]
 };
 
@@ -71,6 +71,7 @@ test('setEntryConfig inserts a config block into a nested, config-less entry onl
 				'            model: /home/gwang/bonsai2/models/mtp-lean.gguf',
 				'            thresholdRatio: 0.8',
 				'            headroomTokens: 0',
+				'            maxTokens: 6144',
 				''
 			].join('\n')
 		),

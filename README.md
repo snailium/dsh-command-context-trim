@@ -25,20 +25,28 @@ on a small local window is the difference between using most of the context or l
 
 ## What this buys a local model
 
-DSH reserves a **fixed 65536-token headroom** whatever the window is, and the trigger is
-`min(thresholdRatio × W, W − R − headroom)` where `R` is the route's own output reserve. On a million-token cloud
-route that barely matters. On a local card it decides everything:
+DSH decides when to compact from `thresholdTokens = min(thresholdRatio × W, pressureBudget)`. The pressure budget is
+`W − headroom` on dsh 0.4 and `W − R − headroom` on dsh 0.3, where `R` is the route's own output reserve. dsh 0.4
+ships a **32768-token headroom** and a 0.9 ratio (dsh 0.3 used 65536 and 0.8), so stock compaction now fires at 75 %
+on a 131072-token route instead of 37.5 % — but the fixed headroom still caps every window at or below 32768 tokens
+(20 % on a 40960-token route), and on 0.3 it capped everything below ~370k.
 
-| route | W | R | dsh default trigger | tuned (`headroomTokens: 0`, `r = 0.8`) | usable context |
-|---|---:|---:|---:|---:|---|
-| `Qwen3.8:27b @ Intel Arc B70` | 131072 | 16384 | 49152 — **37.5 %** | 104857 — **80.0 %** | **+55705 tokens, 2.1×** |
-| `Bonsai 2 @ RTX 5060 8GB` | 40960 | 8192 | *no pressure path at all* (the route cannot compact early) | 32768 — 80.0 % | +32768 — but **measured slower**: see *When it does not pay* |
-| `deepseek-official` (cloud) | 1000000 | 256000 | 678464 — 67.8 % | 744000 — 74.4 % | barely moves — tuning matters where the window is small |
+| route | W | R | dsh 0.4 stock | tuned on 0.4 (`r = 0.8`) | dsh 0.3 stock |
+|---|---:|---:|---:|---:|---:|
+| `Qwen3.8:27b @ Intel Arc B70` | 131072 | 16384 | 98304 — 75.0 % | 104857 — **80.0 %** | 49152 — 37.5 % |
+| `Bonsai 2 @ RTX 5060 8GB` | 40960 | 8192 | 8192 — 20.0 % | 32768 — **80.0 %** (policy `maxTokens: 6144`) | *no pressure path at all* |
+| `deepseek-official` (cloud) | 1000000 | 256000 | 900000 — 90.0 % | 800000 — 80.0 % | 678464 — 67.8 % |
+
+On dsh 0.4 the stock trigger is already 75–90 % of a large window, so the tuner's gain there is concentrated on small
+windows, where the fixed headroom still decides, and on routes whose output reserve used to cap the trigger on 0.3.
+The ratio remains yours to choose: with `compactionTargetRatio: 0.8` a 1M-token cloud route compacts earlier than
+dsh 0.4's stock 0.9.
 
 Three consequences, in the order they matter:
 
-1. **More usable context, so the model reasons over more of the real history.** On the routes above the ratio is no
-   longer capped by a fixed reserve, so the session keeps roughly twice the conversation before anything is condensed.
+1. **A trigger that is the ratio you asked for, not a fixed headroom.** On dsh 0.3 that took a 131072-token route
+   from 37.5 % to 80 % (roughly twice the conversation before anything is condensed); on dsh 0.4 it moves the
+   small-window trigger (20 % → 80 % on a 40960-token route) and lifts the 32768-token cap.
 2. **Fewer compactions where the stock headroom was capping the trigger — and compaction is the expensive part.**
    It costs a model call that *blocks the turn* (measured at 209–372 s with a local summarizer), so compacting
    later and less often removes those stalls. See *Small windows get tuned too* below before enabling this on a small
@@ -50,10 +58,11 @@ Three consequences, in the order they matter:
 
 ### Small windows get tuned too, on purpose
 
-Earlier releases shipped a the removed `tuneStockDisabledRoutes` switch switch and left routes whose message budget sits at or below dsh's
-65536 **at stock**, on the strength of one measurement: on `Bonsai 2 @ RTX 5060 8GB` (40960 / 8192), same task, single
-route, tuning confirmed end to end, the 80 % trigger took compactions from **15 to 24**, and with a local summarizer at
-209–372 s per call that reads as a net loss.
+Earlier releases shipped a removed `tuneStockDisabledRoutes` switch and left routes whose message budget sits at or
+below dsh 0.3's 65536 **at stock**, on the strength of one measurement: on `Bonsai 2 @ RTX 5060 8GB` (40960 / 8192),
+same task, single route, tuning confirmed end to end, the 80 % trigger took compactions from **15 to 24**, and with a
+local summarizer at 209–372 s per call that reads as a net loss. dsh 0.4 gives that route a stock 20 % trigger (the
+32768 headroom is smaller than the window) rather than none, but the reasoning below is unchanged.
 
 That reasoning assumes the overflow path picks the slack up, and it does not. Where the stock headroom disables the
 trigger, the route has **no proactive trigger at all** — compaction happens only after a request has already blown the
@@ -61,24 +70,28 @@ window, and that is a systematic gap rather than a rare edge: with nothing sched
 depends on where its own context happens to land, and a run that lands badly has no scheduled point at which to recover.
 "Fewer compactions" is then not a saving. A bounded 209–372 s wait is a price; a stalled task is not a bounded cost.
 
-So every route with a declared `contextWindow` and a message budget is tuned now, and the switch is gone. Where the
-requested ratio is unreachable because the route's own output reserve is larger than `(1 − r) × W`, the note says so
-out loud with the ratio that actually lands and what would move it, rather than silently reporting the target:
+So every route with a declared `contextWindow` and a message budget is tuned now, and the switch is gone. The notes
+name the trigger each dsh line reaches when they differ, and say out loud when a route is capped instead of silently
+reporting the target:
 
 ```
-qwen38: 80.0 % is unreachable inside this route — the output reserve caps the trigger at
-66.7 % (~32768 tokens). Raise contextWindow or lower maxTokens to move it.
+ovms//models/Qwen3.8-27B-Q4_K_M.gguf: triggers at 80.0 % (~65536 tokens) on dsh 0.4, 20.0 % (~16384 tokens) on dsh 0.3.
+bonsai-8gb//home/gwang/bonsai2/models/mtp-lean.gguf: maxTokens 6144 (top level 8192) — dsh 0.4 needs its minimum
+  summary output to fit in the room above the trigger.
 ```
 
 `/trim` and the overflow auto-trim remain the model-free nets underneath all of this: the trigger schedules the
 compaction, the pruner keeps one tool result from dominating, and the overflow listener is still what answers a request
 that blows the window regardless of any of it.
 
-Two honest limits. Where the route's own reserve is larger than `(1 − r) × W`, the ratio is *unreachable by
-construction* — `ovms` (81920/65536) and `opencode-go` are capped at 20 % and 61.6 % respectively; the tuner
-moves those to their real ceiling rather than pretending. And the tuning applies where
-compaction is composed on the profile plane (headless, tui); a web profile keeps compaction inside each session's
-agent-preset realm, where a runtime write cannot reach a running session — see *Retuning the live process* below.
+Two honest limits. On dsh 0.3, where the route's own reserve is larger than `(1 − r) × W`, the ratio is *unreachable
+by construction* — `ovms` (81920/65536) and `opencode-go` are capped at 20 % and 61.6 % respectively, and the tuner
+moves those to their real ceiling rather than pretending. dsh 0.4 removed the output reserve from the pressure budget,
+so those routes reach the requested ratio; instead it validates that the room above the trigger can fit a minimum
+summary output, and the tuner lowers that policy's own `maxTokens` to the fitted cap (reported in the notes) so the
+config stays loadable. And the tuning applies where compaction is composed on the profile plane (headless, tui); a web
+profile keeps compaction inside each session's agent-preset realm, where a runtime write cannot reach a running
+session — see *Retuning the live process* below.
 
 ### The preset route is locked and has to stay resolvable
 
@@ -265,7 +278,10 @@ calibration existed.
 ## Automatic trimming on the context wall
 
 `autoTrim` (default on) makes the same model-free reduction happen without anyone typing a command: a **prepended**
-`agent/request-error` listener reacts to `CONTEXT_WINDOW_EXCEEDED`, trims, and asks the loop to retry.
+request-finish listener reacts to `CONTEXT_WINDOW_EXCEEDED`, trims, and asks the loop to retry. dsh 0.4.x dispatches
+`agent/request-finish` for every finished attempt (`reason.kind` is `error` or `aborted` and `reason.failure` carries
+the normalized failure); dsh 0.3.x dispatched `agent/request-error` only for failures. The plugin registers the same
+handler on both events, so one release serves both lines.
 
 ```
 request fails (context wall)
@@ -273,7 +289,7 @@ request fails (context wall)
   └─ next(): compaction-basic  → prune tool results → summarize (LLM)    ← only when trimming cannot help
 ```
 
-Why `prepend` is the whole trick: `agent/request-error` is a Cordis **waterfall**, and compaction registers its own
+Why `prepend` is the whole trick: both events are Cordis **waterfalls**, and compaction registers its own
 summarization recovery on the same event. Cordis keeps listeners in registration order and `{ prepend: true }`
 unshifts to the front, so this plugin runs first even though compaction is mounted later — in a web profile it lives
 inside an agent-preset isolate realm, which no host-plane plugin can out-order by mount position. Returning
@@ -283,8 +299,8 @@ Scope, deliberately narrow:
 
 | Event | Behaviour |
 |---|---|
-| `CONTEXT_WINDOW_EXCEEDED` on `agent/request-error` | trim, then retry |
-| any other request failure | untouched (`next()`) |
+| `CONTEXT_WINDOW_EXCEEDED` on `agent/request-finish` (0.4) or `agent/request-error` (0.3) | trim, then retry |
+| any other request failure or finish reason | untouched (`next()`) |
 | ordinary threshold compaction (`agent/pre-step` pressure) | **never touched** |
 | `/compact`, the tool-result pruner | **never touched** |
 
@@ -388,25 +404,32 @@ tail is a hard boundary and the final message is never dropped.
 
 ### Which plugin version to install on which dsh
 
-**0.8.0 supports dsh 0.3.x only.** That is enforced rather than documented: `peerDependencies` pin
-`@deepseek-ai/dsh-*` to `>=0.3.0-rc.1 <0.4.0`, cordis to `>=4.2.0 <5.0.0`, and the devDependencies are pinned to
-0.3.0-rc.1 — the same line CI runs. dsh 0.1.x and 0.2.x are no longer supported; the last release that loads there is
-**0.7.6**, which stays on npm but gets no further changes.
+**0.9.0 supports dsh 0.3.x and 0.4.x.** That is enforced rather than documented: `peerDependencies` keep
+`@deepseek-ai/dsh-*` on `>=0.3.0-rc.1 <0.5.0`, cordis on `>=4.2.0 <5.0.0` and schemastery on `>=3.20.0 <4.0.0`; the
+devDependencies are pinned to 0.3.0-rc.1 and CI runs the suite against 0.3.0-rc.1, 0.3.0-rc.2 and 0.4.0-rc.1. dsh
+0.1.x and 0.2.x are no longer supported; the last release that loads there is **0.7.6**, which stays on npm but gets
+no further changes.
 
 | dsh | install |
 |---|---|
-| 0.3.0-rc.1 / 0.3.0-rc.2 | 0.8.x |
+| 0.4.0-rc.1 | 0.9.x |
+| 0.3.0-rc.1 / 0.3.0-rc.2 | 0.8.x / 0.9.x |
 | 0.1.x / 0.2.x | 0.7.6 (unsupported) |
 
-0.3.0 moved the session layer: `Session`, `SessionStore` and `canonicalHeader` live in
-`@deepseek-ai/dsh-session-store`, the static `Session.create` is gone, the positional replacement marker has exactly
-one shape (`{op: 'replace', startSeq, endSeq}`), the system prompt is a surface node, and the engine requires
-**Node >= 24.22.3**. 0.8.0 therefore deletes the shims the older lines needed: the replacement-shape probe, the
-legacy `header.system` field, the older tool-result wrapper, the schemastery capability probe and the older web-host
-guard are all gone. What remains is one code path, tested against the packages 0.3.x actually ships.
+0.4.0 moved two contracts this plugin uses. `agent/request-error` is replaced by `agent/request-finish` (0.9.0
+registers the same handler on both). Compaction changed its defaults and arithmetic: thresholdRatio 0.8 → 0.9,
+headroomTokens 65536 → **32768**, the pressure budget no longer subtracts the output reserve, retention defaults to
+quoting recent dialogue (`quoteRatio` / `quoteTokens`) rather than a verbatim tail, and a policy whose summary room
+above the trigger cannot reach `minSummaryTokens` is rejected — the tuner lowers that route's `maxTokens` to fit.
+Cordis 4.3 also restricts `ctx.on()` to an options object and changes the service-key separator to `:`; this plugin
+already passed options objects and uses no dotted service keys. 0.3.0 had moved the session layer: `Session`,
+`SessionStore` and `canonicalHeader` live in `@deepseek-ai/dsh-session-store`, the static `Session.create` is gone,
+the positional replacement marker has exactly one shape (`{op: 'replace', startSeq, endSeq}`), the system prompt is a
+surface node, and the engine requires **Node >= 24.22.3**.
 
 | Harness | `/trim` | automatic trim | emergency trim | `/context-tune preset` | settings card |
 |---|---|---|---|---|---|
+| 0.4.0-rc.1 | ✅ | ✅ | ✅ | ✅ | ✅ (two cards, one per row) |
 | 0.3.0-rc.1 / 0.3.0-rc.2 | ✅ | ✅ | ✅ | ✅ | ✅ (two cards, one per row) |
 
 What those checkmarks rely on:
@@ -423,8 +446,9 @@ a web profile cannot retune a running session (compaction lives inside its prese
 thing that plane allows: on the first new session it keeps the preset *definition* in sync — one write per preset id
 per process, never blocking a turn — which is what makes the next fork, new session, or restart already correct when
 a model is added to the profile. `/context-tune preset check` reports the gap directly: how many configured routes the
-current preset covers, and an explicit warning for any **uncovered route at or below 64K**, where inheriting the
-tuned top level would *enable* the pressure trigger — the configuration measured slower (15 -> 24 compactions).
+current preset covers, and an explicit warning for any **uncovered route where stock dsh has no pressure trigger**
+(message budget at or below 64K on 0.3, window at or below 32K on 0.4), where inheriting the tuned top level would
+*enable* the pressure trigger — the configuration measured slower (15 -> 24 compactions).
 
 **To undo the tuning, run `/context-tune reset`.** It removes the marker blocks this plugin wrote into the profile
 patch, so each preset falls back to its own definition. With no argument it reports and removes them all; with a preset
@@ -468,25 +492,32 @@ profile, where the host-plane rows are disabled and the preset is the only place
 generated preset that left `thresholdChars` at 8192 would keep clipping every whole-file read.
 
 **`/context-tune preset`** needs the preset plane (`agentPresets`), the config-editor service and `profileContext.patchPath`,
-all of which ship with dsh 0.3.x. Nothing else depends on them: the command lives in its own module, imported only when
+all of which ship with both supported dsh lines. Nothing else depends on them: the command lives in its own module, imported only when
 it runs.
 - **The settings card** needs the web host's `configForms`/`slots`/`locale` services and schemastery's `.volatile()`,
-  which is what makes an entry a settings namespace at all — both are part of 0.3.x.
+  which is what makes an entry a settings namespace at all — both are part of both lines.
 
-**One marker shape, no probing.** The replacement is `{op: 'replace', startSeq, endSeq}`, the only shape 0.3.x
-writes and the only one the plugin produces. The system prompt is a surface node and is treated as a **barrier**: it is
+**One marker shape, no probing.** The replacement is `{op: 'replace', startSeq, endSeq}`, the only shape both
+supported lines write and the only one the plugin produces. The system prompt is a surface node and is treated as a **barrier**: it is
 never elided, no elided span crosses one, and `protectHeadNodes` counts only non-barrier nodes, so head protection
 keeps covering the task statement.
 
-The manifest declares the two verified lines under `dsh.compatibility.dshReleases` (`compatible` for 0.3.0-rc.1 and
-0.3.0-rc.2). CI installs each line's **real packages** and runs the suite against them; every other claim in this
-README about a booted instance was measured on an isolated `DSH_HOME` with that line's own closure.
+The manifest declares the three verified releases under `dsh.compatibility.dshReleases` (`compatible` for 0.3.0-rc.1,
+0.3.0-rc.2 and 0.4.0-rc.1). CI installs each line's **real packages** and runs the suite against them, including a test
+that loads the generated compaction config into the installed `dsh-compaction-basic` and resolves every route policy;
+every other claim in this README about a booted instance was measured on an isolated `DSH_HOME` with that line's own
+closure.
 
 ## The settings card
 
 On the Plugins page the bundle draws its own artwork (`assets/plugin-icon.svg`, declared as `icon` in `package.json`
 and shipped in `files`) and its detail document is the package README: the Chinese UI gets `README.zh.md`, the English
 UI `README.md`, through the `meta.detail` each `locale/*.json` declares.
+
+dsh 0.4.0 turned the page into two panes with **Settings / Overview / Version information** tabs. The bundle's
+**Overview** tab renders that detail document; the card still registers on `plugins.row.config` and is reached one
+click deeper — from the component row's **Configure** button in the **Settings** tab — with the same keyed slot and
+form contract as on 0.3.x. No client change was needed for 0.4.0.
 
 The Plugins page card shows **effective values, not overrides**: a field the deployment never set displays the default
 the plugin will actually use, because a blank control is how "why is my new model still untuned" becomes
@@ -567,10 +598,12 @@ Failure bounds:
 
 ## Tuning compaction's threshold (`/context-tune preset`)
 
-DSH decides when to compact from `thresholdTokens = min(contextWindow × thresholdRatio, messageBudget − headroomTokens)`
-with `headroomTokens` defaulting to **65536**. That default, not the ratio, decides the trigger on any window below
-~370k: a 131072-token route compacts at **37.5 %**, not 80 %. The ratio cannot move it alone, and compaction's policy is
-read at composition time inside a preset isolate realm, so a plugin cannot retune it at runtime.
+DSH decides when to compact from `thresholdTokens = min(contextWindow × thresholdRatio, pressureBudget)`. On dsh 0.4
+the pressure budget is `contextWindow − headroomTokens` with `headroomTokens` defaulting to **32768** and
+`thresholdRatio` to 0.9; on dsh 0.3 it was `messageBudget − headroomTokens` with **65536** and 0.8. The headroom alone
+still decides part of the trigger: on 0.4 a 131072-token route compacts at **75 %**, not 90 %, and a 40960-token route
+at 20 %; on 0.3 a 131072-token route compacted at **37.5 %**, not 80 %. The ratio cannot move it alone, and
+compaction's policy is read at composition time inside a preset isolate realm, so a plugin cannot retune it at runtime.
 
 `/context-tune preset` therefore writes a **preset**:
 
@@ -586,14 +619,15 @@ read at composition time inside a preset isolate realm, so a plugin cannot retun
 ```
 
 `/context-tune preset check` is the **staleness signal**: it counts the routes the current preset covers and warns about an
-**uncovered route at or below a 64K message budget**, the one case where inheriting the tuned top level enables the
-pressure trigger instead of leaving it at stock. Add a model to the profile, run `check`, and re-run
-`/context-tune preset inplace` when it reports a gap:
+**uncovered route where stock dsh has no pressure trigger** (message budget at or below 64K on 0.3, window at or below
+32K on 0.4), the one case where inheriting the tuned top level enables the pressure trigger instead of leaving it at
+stock. Add a model to the profile, run `check`, and re-run `/context-tune preset inplace` when it reports a gap:
 
 ```
 coverage: 4 route(s) configured, 3 covered by this preset, 1 not covered.
-⚠ uncovered SMALL route bonsai-8gb//models/mtp-lean.gguf (40960 − 8192 ≤ 65536): without a policy it inherits the
-  tuned top level, which enables the pressure trigger on a route where that measured slower. Re-run /context-tune preset inplace…
+⚠ uncovered SMALL route bonsai-8gb//models/mtp-lean.gguf (40960 − 8192 ≤ 65536 on dsh 0.3, or window ≤ 32768 on dsh 0.4):
+  without a policy it inherits the tuned top level, which enables the pressure trigger on a route where that measured
+  slower. Re-run /context-tune preset inplace…
 ```
 
 It clones the preset the session is using (via `agentPresets.readDocument`, so the clone always matches the installed
@@ -613,7 +647,9 @@ dsh), replaces only `compaction-basic`'s config, and appends a marker-delimited 
 
 The generated `compaction-basic` config carries a **per-route `modelPolicies` entry** with the headroom that lets
 `compactionTargetRatio` decide, and an explicit `maxTokens` (headroom would otherwise supply it). Routes whose output
-reserve makes the target unreachable are reported as capped rather than silently written. Then pick the new preset on the **New Session** screen — if it is not listed yet, restart dsh (a `patchReload: startup`
+reserve makes the target unreachable on dsh 0.3 are reported as capped rather than silently written; on dsh 0.4 the
+reserve no longer caps the trigger, and a route whose summary room above the trigger would fail the 0.4
+`minSummaryTokens` check gets its own lower `maxTokens` in the policy (reported in the notes). Then pick the new preset on the **New Session** screen — if it is not listed yet, restart dsh (a `patchReload: startup`
 profile ignores patch edits until boot). A session's preset is locked once its first turn starts (`agent-preset/locked`
 from the registry), because switching one recomposes the preset's whole isolate realm: an already-running session cannot
 switch, which is why `/context-tune preset default` exists — it sets the default for every new session instead. That write is
@@ -783,14 +819,14 @@ The test suite (`test/client-bundle.test.js`) verifies that `lib/client.js` is b
 Tests cover the pure planner and argument parser, the surface mutation against a real `Session` (including log replay),
 the plugin's command registration and end-to-end trim over a stub context, and — against the real `ctx.tokenMeter` — that a
 trim's measured saving equals the shadow price it claims and that a fresh meter replaying the trimmed log lands on the very
-same total. CI runs the suite on Node 24 against dsh 0.3.x;
+same total. CI runs the suite on Node 24 against dsh 0.3.x and 0.4.x;
 releases go out through `.github/workflows/publish.yml`, which is manual-only (`workflow_dispatch`).
 
 ### Verification status
 
 | Check | State |
 |---|---|
-| `npm test` (213 tests: planner, args, surface apply + log replay, plugin handler, automatic overflow path, in-place slim, config, calibration, truncation hint, preset modes incl. `inplace`/`rescue`, the generated card bundle) | ✅ passing |
+| `npm test` (227 tests: planner, args, surface apply + log replay, plugin handler, automatic overflow path on both request-finish and request-error, in-place slim, config, calibration, truncation hint, preset modes incl. `inplace`/`rescue`, the generated card bundle, the dual-line compaction arithmetic, and the generated config loaded by the installed `dsh-compaction-basic`) | ✅ passing |
 | Isolated `DSH_HOME` install (`dsh plugin add file:…`) reconciling dependency **and** bundle layer | ✅ verified |
 | Composed profile tree contains the `context-trim` insert row (`dsh --dump-config`) | ✅ verified |
 | Profile boot with the plugin mounted (no load error) | ✅ reaches the model-provider check cleanly |
@@ -810,7 +846,7 @@ releases go out through `.github/workflows/publish.yml`, which is manual-only (`
 | `/context-tune rescue <id>` in an isolated instance: a bare override row for the **missing** id whose `config.id` matches it, tuned by default, refusing an id that still exists | ✅ verified |
 | A live web instance logs the boot-time `compaction is not reachable from this plane` and then nothing per session — session agents are created inside preset realms, so their lifecycle events never reach the host plane | ✅ measured (see *Which route to use*) |
 | **Bonsai 2 headless re-run with `DSH_TRIM_AUTO_TUNE=1`** (`session-2577e98b…`, 0.102): the tuned record carries `thresholdChars: 32768` and `compaction/prune` dropped **17 → 2** against the earlier 0.3.2 run | ✅ before/after verified |
-| CI workflow (Node 24, dsh 0.3.0-rc.1 and 0.3.0-rc.2) | ✅ green |
+| CI workflow (Node 24, dsh 0.3.0-rc.1, 0.3.0-rc.2 and 0.4.0-rc.1) | ✅ green |
 | npm release via GitHub Actions | ✅ 0.1.0 published with provenance (`+ dsh-command-context-trim@0.1.0`) |
 | Isolated profile install **from the npm registry** (dependency + bundle layer + composed insert row) | ✅ 0.1.0 |
 | End-to-end in a real 0.1.7 boot (isolated home, mock backend): a request REFUSED at 10,664 tokens came back ACCEPTED at 7,230 after the automatic trim, with `compaction/start` = 0 | ✅ verified |
@@ -882,30 +918,47 @@ pairing stays balanced (`allowTailTrim: true`).
 
 ### 3. The compaction trigger (what auto-tune and `/context-tune preset` write)
 
-Mirrors `@deepseek-ai/dsh-compaction-basic`'s `resolveCompactSpec` as read from dsh 0.3.0:
+Mirrors `@deepseek-ai/dsh-compaction-basic`'s `resolveCompactSpec` on both supported lines.
+
+dsh 0.4.x (current):
+
+```
+pressureBudget    = contextWindow − headroomTokens              # stock headroomTokens: 32768
+thresholdTokens   = floor(min(contextWindow × thresholdRatio, pressureBudget))   # stock thresholdRatio: 0.9
+summaryCap        = min(maxTokens, floor(room − min(32768, room / 4)))   # room = contextWindow − thresholdTokens
+validation        = summaryCap ≥ minSummaryTokens              # default min(16384, maxTokens); skipped when a summarization route is set
+retention         = quoteRatio 0.16 / quoteTokens 32768; retainTokens only with retainTail: true
+```
+
+dsh 0.3.x (legacy):
 
 ```
 reservedCompletion = the routed request's maxTokens      # the output reserve, read from request/header
 messageBudget      = contextWindow − reservedCompletion
-pressureBudget     = messageBudget − headroomTokens      # dsh's stock headroomTokens: 65536
-thresholdTokens    = floor(min(contextWindow × thresholdRatio, pressureBudget))
+pressureBudget     = messageBudget − headroomTokens      # stock headroomTokens: 65536
+thresholdTokens    = floor(min(contextWindow × thresholdRatio, pressureBudget))   # stock thresholdRatio: 0.8
 retainTokens       = retainTokens ?? floor(messageBudget × retainRatio)   # compaction's own retainRatio: 0.16
 ```
 
-Two consequences, both of which the tuner exists to handle:
+Consequences the tuner exists to handle:
 
-- `thresholdRatio` alone does not decide the trigger. The headroom term does whenever
-  `headroomTokens > messageBudget − contextWindow × thresholdRatio`, so a 131072-token route with dsh's stock
-  65536 compacts at **37.5 %**, not the configured 80 %.
+- `thresholdRatio` alone does not decide the trigger while the headroom term is smaller. On 0.4 the headroom wins
+  whenever `headroomTokens > contextWindow − contextWindow × thresholdRatio`, so a 131072-token route with the stock
+  32768 compacts at **75 %** (and a 40960-token route at 20 %); on 0.3 it wins whenever
+  `headroomTokens > messageBudget − contextWindow × thresholdRatio`, so a 131072-token route with the stock 65536
+  compacts at **37.5 %**.
 - `headroomTokens` doubles as the default `maxTokens` for compaction's summarization call, so a generated
   preset states `maxTokens` explicitly.
+- On 0.4 a route whose `maxTokens` cannot reach `minSummaryTokens` in the room above the trigger fails validation; the
+  generated policy lowers its own `maxTokens` to the fitted cap when no summarization route is configured.
 
-The headroom that lets the ratio decide, and the gate it produces:
+The headroom that lets the ratio decide (computed from the 0.3 message budget, which is conservative and still lets the
+ratio decide on both lines), and the gate it produces:
 
 ```
-headroomForRatio = max(0, messageBudget − floor(contextWindow × thresholdRatio))
-tunedGate        = floor(min(contextWindow × thresholdRatio, messageBudget − headroomForRatio))
-                 = floor(contextWindow × thresholdRatio)        # whenever headroomForRatio > 0
+headroomForRatio = max(reasoningBudget, max(0, messageBudget − floor(contextWindow × thresholdRatio)))
+tunedGate (0.4)  = floor(min(contextWindow × thresholdRatio, contextWindow − headroomForRatio))   # ratio, unless reasoningBudget is larger
+tunedGate (0.3)  = floor(min(contextWindow × thresholdRatio, messageBudget − headroomForRatio))   # capped at messageBudget when the reserve dominates
 ```
 
 ### 4. The tool-result pruner threshold (derived by auto-tune since 0.3.5)
@@ -923,12 +976,14 @@ delegates to dsh's pruner service, so this one value governs both paths; when th
 
 ### 5. Worked examples
 
-| Route | `W` | `maxTokens` | stock gate | tuned gate | pruner threshold |
+| Route | `W` | `maxTokens` | dsh 0.4 stock | tuned on 0.4 (`r = 0.8`) | dsh 0.3 stock |
 |---|---:|---:|---:|---:|---:|
-| Bonsai 2 (small) | 40,960 | 8,192 | none (pressureBudget −32,768) | none — left at stock | `max(8192, min(32768, 2×32768))` = **32,768** |
-| Bonsai 2 (first tuned run) | 40,960 | 16,384 | none (pressureBudget −40,960) | none — left at stock | **32,768** |
-| Our 128K route | 131,072 | 16,384 | `floor(min(104857, 49152))` = **49,152** (37.5 %) | **104,857** (80 %) | **32,768** |
-| deepseek-official | 1,000,000 | 256,000 | `floor(min(800000, 678464))` = **678,464** (67.8 %) | **744,000** (74.4 %) | **32,768** |
+| Bonsai 2 (small) | 40,960 | 8,192 | `floor(min(36864, 8192))` = **8,192** (20 %) | **32,768** (80 %), policy `maxTokens 6144` | none (pressureBudget −32,768) |
+| Bonsai 2 (first tuned run) | 40,960 | 16,384 | **8,192** (20 %) | **32,768** (80 %), policy `maxTokens 6144` | none (pressureBudget −40,960) |
+| Our 128K route | 131,072 | 16,384 | **98,304** (75 %) | **104,857** (80 %) | **49,152** (37.5 %) |
+| deepseek-official | 1,000,000 | 256,000 | **900,000** (90 %) | **800,000** (80 %) | **678,464** (67.8 %) |
+
+The pruner threshold for these routes is 32,768 characters (`max(8192, min(32768, 2 × (W − maxTokens)))`).
 
 ### 6. Automatic trimming
 

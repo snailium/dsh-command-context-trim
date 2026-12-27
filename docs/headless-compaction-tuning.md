@@ -9,7 +9,8 @@ that measurement supports; the sections at the end say what was **not** verified
 
 ## 0. Why this is needed
 
-dsh derives its compaction trigger like this:
+dsh derives its compaction trigger like this. On the dsh 0.3.x line (what the 0.1.7 drill below was
+written against, carried forward):
 
 ```
 reservedCompletion = routed request maxTokens
@@ -18,10 +19,20 @@ pressureBudget     = messageBudget − headroomTokens        # headroomTokens de
 thresholdTokens    = floor(min(contextWindow × thresholdRatio, pressureBudget))
 ```
 
+On the dsh 0.4.x line the pressure budget no longer subtracts the output reserve, the stock ratio is
+0.9 and the stock headroom is **32768**:
+
+```
+pressureBudget  = contextWindow − headroomTokens
+thresholdTokens = floor(min(contextWindow × thresholdRatio, pressureBudget))
+```
+
 `thresholdRatio` alone therefore does **not** decide the trigger: with the shipped `headroomTokens`
-default, `min()` picks the headroom term on any window below roughly 370k, so a 131072-token route
-compacts at **37.5 %** instead of the 80 % the ratio suggests. The fix is to set `headroomTokens: 0`
-(so the ratio decides) and to state `maxTokens` explicitly (headroom would otherwise supply it).
+default, `min()` picks the headroom term on any window below roughly 370k on 0.3 (131072 → **37.5 %**),
+while on 0.4 the shipped 32768 headroom gives 131072 → 75 % and 40960 → 20 %. The fix is still to set
+`headroomTokens: 0` (so the ratio decides) and to state `maxTokens` explicitly (headroom would
+otherwise supply it); on 0.4 the generated policy additionally lowers its own `maxTokens` when the room
+above the trigger cannot fit `minSummaryTokens`.
 
 ## 1. Prerequisites
 
@@ -173,11 +184,14 @@ gets its compaction settings.
 
 ## 6b. Which numbers matter, and which do not
 
-`threshold = min(r·W, W − R)` with a zero headroom. So a route whose output reserve is at most `(1−r)·W`
-reaches exactly the ratio and needs no per-route entry at all — most local backends (reserves around
-10–20 % of the window) are in that group. Only a fat reserve caps it: 81920/65536 reaches 20 % at `r=0.8`,
-and 1M/384k reaches 61.6 %. Those are the routes `--routes`/`--dump` exist for; the per-route headroom
-they emit is `(W − R) − floor(r·W)`.
+On dsh 0.3 the gate is `threshold = min(r·W, messageBudget − headroom)` with the generated headroom, so a
+route whose output reserve is at most `(1−r)·W` reaches exactly the ratio and needs no per-route entry at
+all — most local backends (reserves around 10–20 % of the window) are in that group. Only a fat reserve
+caps it: 81920/65536 reaches 20 % at `r=0.8`, and 1M/384k reaches 61.6 %. On dsh 0.4 the pressure budget is
+`W`, so the reserve no longer caps the trigger and those routes reach the requested ratio; instead the new
+validation requires `min(maxTokens, floor(room − min(32768, room/4))) ≥ min(16384, maxTokens)` above the
+trigger, and a policy lowers its own `maxTokens` to the fitted cap when that fails. Those are the routes
+`--routes`/`--dump` exist for; the per-route headroom they emit is `(W − R) − floor(r·W)` on both lines.
 
 ## 6c. Retuning a long-lived process at runtime
 

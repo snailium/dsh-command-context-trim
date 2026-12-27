@@ -2,7 +2,7 @@
 
 [English →](README.md)
 
-<!-- synced-with-readme: 0.8.2 -->
+<!-- synced-with-readme: 0.9.0 -->
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 增加一个**不调用任何模型**的 `/trim`：
 在真正溢出之前，把对话里最旧、最不重要的一段上下文裁掉，让会话能切到**窗口更小的模型**上继续跑；同时可以按路由
@@ -20,13 +20,26 @@
 
 ## 它给本地模型带来什么
 
-DSH 的压缩触发点是
-`min(thresholdRatio × contextWindow, contextWindow − R − headroom)`，其中 `R` 是该路由自己的输出预留，而
-`headroom` **固定为 65536**，与窗口大小无关。在百万 token 的云路由上这几乎无所谓；在本地卡上它决定一切：
+DSH 的压缩触发点是 `min(thresholdRatio × contextWindow, pressureBudget)`。dsh 0.4 上 pressureBudget 是
+`contextWindow − headroom`，dsh 0.3 上是 `contextWindow − R − headroom`（`R` 是该路由自己的输出预留）。dsh 0.4
+的 headroom **默认 32768**、比例默认 0.9（dsh 0.3 是 65536 与 0.8），所以 stock 在 131072 窗口上从 37.5 % 提到了
+75 %——但固定 headroom 仍然在每个不高于 32768 的窗口上封顶（40960 的路由只有 20 %），而且在 0.3 上约 370k 以下
+都被它压着。
 
-- 131072 窗口：固定 headroom 让触发点落在 **37.5 %**，而不是比例想要的 80 %⇒压缩来得又早又频繁；
-- 本插件把该路由的 headroom 设为 0（比例重新说了算）⇒触发点回到 **104857**（80 %）；
-- 效果就是**更少、更晚**的压缩：同样一段工作，压缩次数下降、每次压缩要处理的量更小。
+| 路由 | W | R | dsh 0.4 stock | 0.4 调优 (`r = 0.8`) | dsh 0.3 stock |
+|---|---:|---:|---:|---:|---:|
+| `Qwen3.8:27b @ Intel Arc B70` | 131072 | 16384 | 98304 — 75.0 % | 104857 — **80.0 %** | 49152 — 37.5 % |
+| `Bonsai 2 @ RTX 5060 8GB` | 40960 | 8192 | 8192 — 20.0 % | 32768 — **80.0 %**（策略 `maxTokens: 6144`）| *无主动压力触发* |
+| `deepseek-official`（云） | 1000000 | 256000 | 900000 — 90.0 % | 800000 — 80.0 % | 678464 — 67.8 % |
+
+在 dsh 0.4 上 stock 触发点在大窗口已经是 75–90 %，所以调优的收益集中在仍被固定 headroom 决定的小窗口，以及
+0.3 上曾被输出预留封住的路由。比例仍然由你选：`compactionTargetRatio: 0.8` 会让 1M 的云路由比 dsh 0.4 stock 的
+0.9 更早压缩。
+
+- 触发点是你选的**比例**，而不是固定 headroom：dsh 0.3 上 131072 路由从 37.5 % 提到 80 %（压缩前能留约两倍
+  对话）；dsh 0.4 上小窗口（40960 路由 20 % → 80 %）并解除 32768 上限；
+- 压缩更晚、更少：压缩要花一次**阻塞回合**的模型调用（本地摘要器实测 209–372 秒）；
+- 窗口仍然被撞穿时，用 `/trim` 免模型修复（见下）。
 
 ### preset 路线是上锁的，而且必须保持可解析
 
@@ -96,14 +109,15 @@ dsh plugin --profile web add file:/path/to/dsh-command-context-trim
 /context-tune rescue <id>         # 用同 id 重建丢失的 preset（--from <donor>、--untuned）
 ```
 
-`/context-tune preset check` 是**过期信号**：它统计当前 preset 覆盖了多少条路由，并对**消息预算 ≤ 64K 却未被覆盖**的路由
-给出明确告警——那是唯一一种"继承顶层调优值反而**打开**压力触发"的情况。新增模型后跑一次 `check`，报缺口就重跑
-`/context-tune preset inplace`：
+`/context-tune preset check` 是**过期信号**：它统计当前 preset 覆盖了多少条路由，并对**stock dsh 没有压力触发却未被覆盖**的路由
+（0.3 是消息预算 ≤ 64K，0.4 是窗口 ≤ 32K）给出明确告警——那是唯一一种"继承顶层调优值反而**打开**压力触发"的情况。
+新增模型后跑一次 `check`，报缺口就重跑 `/context-tune preset inplace`：
 
 ```
 coverage: 4 route(s) configured, 3 covered by this preset, 1 not covered.
-⚠ uncovered SMALL route bonsai-8gb//models/mtp-lean.gguf (40960 − 8192 ≤ 65536): without a policy it inherits the
-  tuned top level, which enables the pressure trigger on a route where that measured slower. Re-run /context-tune preset inplace…
+⚠ uncovered SMALL route bonsai-8gb//models/mtp-lean.gguf (40960 − 8192 ≤ 65536 on dsh 0.3, or window ≤ 32768 on dsh 0.4):
+  without a policy it inherits the tuned top level, which enables the pressure trigger on a route where that measured
+  slower. Re-run /context-tune preset inplace…
 ```
 
 ## 工作原理
@@ -191,8 +205,10 @@ mock 服务端）：
 
 ## 上下文墙上的自动裁剪
 
-`autoTrim`（默认开启）让同样的免模型裁剪在无人敲命令时发生：一个 **prepend** 的 `agent/request-error` 监听器
-响应 `CONTEXT_WINDOW_EXCEEDED`，裁剪，然后请循环重试。它**不在普通压缩时触发**。
+`autoTrim`（默认开启）让同样的免模型裁剪在无人敲命令时发生：一个 **prepend** 的请求结束监听器响应
+`CONTEXT_WINDOW_EXCEEDED`，裁剪，然后请循环重试。dsh 0.4.x 通过 `agent/request-finish` 报告每次结束的尝试
+（`reason.kind` 为 `error` 或 `aborted` 时由 `reason.failure` 携带归一化后的失败）；dsh 0.3.x 用只报告失败的
+`agent/request-error`。插件把同一个处理器同时注册在两个事件上，所以一个版本同时服务两条线。它**不在普通压缩时触发**。
 
 ```
 请求失败（上下文墙）
@@ -239,22 +255,29 @@ commit 内部，在那里 append 会被直接拒绝；晚一拍也顺带让回�
 
 ### 该装哪个插件版本
 
-**0.8.0 只支持 dsh 0.3.x。** 这一点是强制的，不只是写在文档里：`peerDependencies` 把 `@deepseek-ai/dsh-*` 钉在
-`>=0.3.0-rc.1 <0.4.0`、cordis 钉在 `>=4.2.0 <5.0.0`，devDependency 钉在 0.3.0-rc.1——也就是 CI 跑的同一条线。
+**0.9.0 同时支持 dsh 0.3.x 与 0.4.x。** 这一点是强制的，不只是写在文档里：`peerDependencies` 把
+`@deepseek-ai/dsh-*` 保持在 `>=0.3.0-rc.1 <0.5.0`、cordis 在 `>=4.2.0 <5.0.0`、schemastery 在
+`>=3.20.0 <4.0.0`；devDependency 钉在 0.3.0-rc.1，CI 对 0.3.0-rc.1、0.3.0-rc.2 和 0.4.0-rc.1 各跑一遍。
 dsh 0.1.x 和 0.2.x 不再支持；最后能在那些线上加载的是 **0.7.6**，它仍留在 npm 上，但不再更新。
 
 | dsh | 装哪个 |
 |---|---|
-| 0.3.0-rc.1 / 0.3.0-rc.2 | 0.8.x |
+| 0.4.0-rc.1 | 0.9.x |
+| 0.3.0-rc.1 / 0.3.0-rc.2 | 0.8.x / 0.9.x |
 | 0.1.x / 0.2.x | 0.7.6（不再支持） |
 
-0.3.0 挪动了 session 层：`Session`、`SessionStore`、`canonicalHeader` 住在 `@deepseek-ai/dsh-session-store`，
-静态 `Session.create` 被删，位置替换标记只剩一种写法（`{op: 'replace', startSeq, endSeq}`），系统提示词是 surface
-节点，引擎要求 **Node >= 24.22.3**。所以 0.8.0 删掉了旧线需要的全部垫片：替换写法探测、旧的 `header.system` 字段、
-旧的工具结果包装、schemastery 能力探测、旧 web 宿主的守卫，都不在了。只剩下一条代码路径，对着 0.3.x 真正发布的包测试。
+0.4.0 动了两处这个插件用的契约。`agent/request-error` 被 `agent/request-finish` 取代（0.9.0 把同一个处理器
+注册在两个事件上）；compaction 的默认值与算术变了：thresholdRatio 0.8 → 0.9、headroomTokens 65536 → **32768**、
+压力预算不再扣输出预留、保留方式默认改成引用近期对话（`quoteRatio` / `quoteTokens`）而不是逐字保留尾部，并且
+触发点之上放不下 `minSummaryTokens` 的策略会被拒绝——调优器会按需降低该路由策略的 `maxTokens`。Cordis 4.3 还
+要求 `ctx.on()` 传选项对象、并把服务键分隔符改成 `:`；本插件本来就传选项对象、也不使用带点的服务键。0.3.0
+则挪动了 session 层：`Session`、`SessionStore`、`canonicalHeader` 住在 `@deepseek-ai/dsh-session-store`，静态
+`Session.create` 被删，位置替换标记只剩一种写法（`{op: 'replace', startSeq, endSeq}`），系统提示词是 surface
+节点，引擎要求 **Node >= 24.22.3**。
 
 | Harness | `/trim` | 自动裁剪 | 应急裁剪 | `/context-tune preset` | 设置卡片 |
 |---|---|---|---|---|---|
+| 0.4.0-rc.1 | ✅ | ✅ | ✅ | ✅ | ✅（两行各一张卡片） |
 | 0.3.0-rc.1 / 0.3.0-rc.2 | ✅ | ✅ | ✅ | ✅ | ✅（两行各一张卡片） |
 
 这些对勾依赖的前提：
@@ -268,8 +291,9 @@ dsh 0.1.x 和 0.2.x 不再支持；最后能在那些线上加载的是 **0.7.6*
 **自动同步让 preset 定义保持最新，`check` 会说缺什么。** 打开 `autoTuneCompaction` 时，web profile 无法重调正在跑的
 会话（compaction 在它的 preset 领域里），所以插件只做这个平面允许的一件事：在第一个新会话上保持 preset **定义**同步
 ——每个 preset id 每个进程只写一次，绝不阻塞回合——这样下一次 fork、新会话或重启时就已经是对的。
-`/context-tune preset check` 会直接报告差距：当前 preset 覆盖了多少条已配置路由，并对任何**未被覆盖且不高于 64K**
-的路由给出明确警告——在那里继承调优过的顶层会*启用*压力触发，也就是实测更慢的那套配置（压缩 15 → 24 次）。
+`/context-tune preset check` 会直接报告差距：当前 preset 覆盖了多少条已配置路由，并对任何**stock dsh 没有压力触发却未被覆盖**
+的路由（0.3：消息预算 ≤ 64K；0.4：窗口 ≤ 32K）给出明确警告——在那里继承调优过的顶层会*启用*压力触发，也就是实测更慢的
+那套配置（压缩 15 → 24 次）。
 
 **要撤销调优，跑 `/context-tune reset`。** 它会删掉插件写进 profile patch 的标记块，让每个 preset 回落到自己的定义。
 不带参数时报告并删除全部；给 preset id 只删那一个；加 `check` 只报告不写。它按标记而不是按描述认自己的行，所以
@@ -303,6 +327,10 @@ fork 只在一种情况下值得：会话在定义改变时**还活着**。活�
 Plugins 页面上这个 bundle 显示自己的图标（`assets/plugin-icon.svg`，在 `package.json` 里用 `icon` 声明并随 `files`
 一起发布），详情文档就是包的 README：中文界面显示 `README.zh.md`，英文界面显示 `README.md`，各由 `locale/*.json`
 里的 `meta.detail` 指定。
+
+dsh 0.4.0 把该页改成了左右两栏加 **Settings / Overview / Version information** 三个标签页。bundle 的 **Overview**
+标签页渲染上面那份详情文档；卡片仍然注册在 `plugins.row.config` 上，只是多了一次点击——在 **Settings** 标签页里点
+组件行的 **Configure** 按钮——键与表单契约和 0.3.x 相同。0.4.0 不需要任何客户端改动。
 
 Plugins 页面上的卡片显示的是**生效值，而不是"是否覆盖"**：部署没设过的字段会显示插件真正会用到的默认值——因为一片空白
 的控件正是"我的新模型为什么还没调优"变成无解问题的原因。卡片分两个分区：**压缩**（触发阈值、摘要路由、两个自动调优
@@ -364,10 +392,12 @@ Plugins 页面上的卡片显示的是**生效值，而不是"是否覆盖"**：
 
 ## 调优压缩触发点（`/context-tune preset`）
 
-DSH 依据 `thresholdTokens = min(contextWindow × thresholdRatio, messageBudget − headroomTokens)` 决定何时压缩，
-`headroomTokens` **默认 65536**。在约 370k 以下的任何窗口上，决定触发点的是这个默认值而不是比例：131072 的路由在
-**37.5 %** 就压缩，而不是 80 %。单靠比例改不动它，而 compaction 的策略是在 preset isolate realm 里**组合时**读取的，
-插件无法在运行时改动它。因此 `/context-tune preset` 写的是**一个 preset**：
+DSH 依据 `thresholdTokens = min(contextWindow × thresholdRatio, pressureBudget)` 决定何时压缩。dsh 0.4 上压力预算是
+`contextWindow − headroomTokens`，`headroomTokens` **默认 32768**、`thresholdRatio` 默认 0.9；dsh 0.3 上是
+`messageBudget − headroomTokens`，默认 **65536** 与 0.8。headroom 自己仍会决定一部分触发点：dsh 0.4 上 131072 的路由在
+**75 %**（不是 90 %）就压缩，40960 的路由在 20 %；dsh 0.3 上 131072 的路由在 **37.5 %**（不是 80 %）。单靠比例改不动它，
+而 compaction 的策略是在 preset isolate realm 里**组合时**读取的，插件无法在运行时改动它。因此 `/context-tune preset`
+写的是**一个 preset**：
 
 ```yaml
 # >>> dsh-command-context-trim: preset-standard (generated; delete this block to drop the preset) >>>
@@ -494,14 +524,44 @@ totalTokens    = envelopeTokens + surfaceTokens
 
 ### 3. 压缩触发点（自动调优与 `/context-tune preset` 写入的值）
 
-镜像 `@deepseek-ai/dsh-compaction-basic` 的 `resolveCompactSpec`（按 dsh 0.3.0 读取）：
+镜像 `@deepseek-ai/dsh-compaction-basic` 的 `resolveCompactSpec`（两条受支持线各自读取）。
+
+dsh 0.4.x（当前）：
+
+```
+pressureBudget    = contextWindow − headroomTokens              # stock headroomTokens: 32768
+thresholdTokens   = floor(min(contextWindow × thresholdRatio, pressureBudget))   # stock thresholdRatio: 0.9
+summaryCap        = min(maxTokens, floor(room − min(32768, room / 4)))   # room = contextWindow − thresholdTokens
+validation        = summaryCap ≥ minSummaryTokens              # 默认 min(16384, maxTokens)；配置了摘要路由时跳过
+retention         = quoteRatio 0.16 / quoteTokens 32768；只有 retainTail: true 才用 retainTokens
+```
+
+dsh 0.3.x（旧线）：
 
 ```
 reservedCompletion = 该路由请求的 maxTokens      # 输出预留，从 request/header 读
 messageBudget      = contextWindow − reservedCompletion
-headroom           = headroomTokens             # stock 65536；我们写 0
-pressureBudget     = messageBudget − headroom
-thresholdTokens    = floor(min(contextWindow × thresholdRatio, pressureBudget))
+pressureBudget     = messageBudget − headroomTokens      # stock 65536
+thresholdTokens    = floor(min(contextWindow × thresholdRatio, pressureBudget))   # stock 0.8
+retainTokens       = retainTokens ?? floor(messageBudget × retainRatio)   # compaction 自己的 retainRatio: 0.16
+```
+
+调优器负责处理的结果：
+
+- 只要 headroom 项更小，`thresholdRatio` 就不能单独决定触发点。dsh 0.4 上当
+  `headroomTokens > contextWindow − contextWindow × thresholdRatio` 时 headroom 胜出，所以 131072 路由在 stock 32768 下
+  是 **75 %**（40960 路由是 20 %）；dsh 0.3 上当 `headroomTokens > messageBudget − contextWindow × thresholdRatio` 时胜出，
+  所以 131072 路由在 stock 65536 下是 **37.5 %**。
+- `headroomTokens` 同时是 compaction 摘要调用的默认 `maxTokens`，所以生成的 preset 显式写出 `maxTokens`。
+- dsh 0.4 上，触发点之上的空间放不下 `minSummaryTokens` 的路由会校验失败；没有配置摘要路由时，生成的策略会按需把自己的
+  `maxTokens` 降到拟合上限。
+
+让比例说了算的 headroom（用 0.3 的 messageBudget 计算；它偏保守，在两条线上都仍让比例决定触发点），以及它算出的门限：
+
+```
+headroomForRatio = max(reasoningBudget, max(0, messageBudget − floor(contextWindow × thresholdRatio)))
+tunedGate (0.4)  = floor(min(contextWindow × thresholdRatio, contextWindow − headroomForRatio))   # 除非 reasoningBudget 更大
+tunedGate (0.3)  = floor(min(contextWindow × thresholdRatio, messageBudget − headroomForRatio))   # 预留占优时被 messageBudget 封顶
 ```
 
 ### 4. 工具结果裁剪阈值（0.3.5 起由自动调优派生）
@@ -515,16 +575,19 @@ prunerThresholdChars = max(8192, min(32768, 2 × (contextWindow − maxTokens)))
 
 ### 5. 样例
 
-| 路由 | stock 触发点 | 调优后 |
-|---|---|---|
-| Bonsai 40960 / 8192 | 无（32384 ≤ 65536，无主动触发）| **32768**（80 %）|
-| Bonsai 40960 / 16384 | 无（24576 ≤ 65536，无主动触发）| **24576**（60 %）|
-| 131072 / 16384 | 49152（37.5 %）| **104857**（80 %）|
-| 1000000 / 256000 | 678464（67.8 %）| **744000**（74.4 %）|
+| 路由 | `W` | `maxTokens` | dsh 0.4 stock | 0.4 调优 (`r = 0.8`) | dsh 0.3 stock |
+|---|---:|---:|---:|---:|---:|
+| Bonsai 40960 / 8192 | 40,960 | 8,192 | **8,192**（20 %）| **32,768**（80 %），策略 `maxTokens 6144` | 无（pressureBudget −32,768）|
+| Bonsai 40960 / 16384 | 40,960 | 16,384 | **8,192**（20 %）| **32,768**（80 %），策略 `maxTokens 6144` | 无（pressureBudget −40,960）|
+| 131072 / 16384 | 131,072 | 16,384 | **98,304**（75 %）| **104,857**（80 %）| **49,152**（37.5 %）|
+| 1000000 / 256000 | 1,000,000 | 256,000 | **900,000**（90 %）| **800,000**（80 %）| **678,464**（67.8 %）|
+
+这些路由的裁剪阈值都是 32,768 字符（`max(8192, min(32768, 2 × (W − maxTokens)))`）。
 
 前两行以前会被跳过、保持 stock，现在是**照常调优**：没有主动触发点意味着只有真的撞墙才压缩，而那不是罕见情况而是
 系统性缺口——没有任何预定时刻，任务能不能恢复取决于它自己的上下文恰好落在哪里。「少压缩」因此不是省事：一次
-209–372 秒的等待是有界的代价，任务卡住不是。
+209–372 秒的等待是有界的代价，任务卡住不是。dsh 0.4 给这两条路由 stock 20 % 触发点（32768 headroom 小于窗口）而
+不是没有，但上面的推理不变。
 
 ### 6. 自动裁剪
 
