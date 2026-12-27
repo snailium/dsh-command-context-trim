@@ -405,7 +405,7 @@ tail is a hard boundary and the final message is never dropped.
 ### Which plugin version to install on which dsh
 
 **0.9.0 supports dsh 0.3.x and 0.4.x.** That is enforced rather than documented: `peerDependencies` keep
-`@deepseek-ai/dsh-*` on `>=0.3.0-rc.1 <0.5.0`, cordis on `>=4.2.0 <5.0.0` and schemastery on `>=3.20.0 <4.0.0`; the
+`@deepseek-ai/dsh-*` on `>=0.3.0-rc.1 <0.4.1-0`, cordis on `>=4.2.0 <5.0.0` and schemastery on `>=3.20.0 <4.0.0`; the
 devDependencies are pinned to 0.3.0-rc.1 and CI runs the suite against 0.3.0-rc.1, 0.3.0-rc.2 and 0.4.0-rc.1. dsh
 0.1.x and 0.2.x are no longer supported; the last release that loads there is **0.7.6**, which stays on npm but gets
 no further changes.

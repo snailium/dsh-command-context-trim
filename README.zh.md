@@ -2,7 +2,7 @@
 
 [English →](README.md)
 
-<!-- synced-with-readme: 0.9.0 -->
+<!-- synced-with-readme: 0.9.1 -->
 
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 增加一个**不调用任何模型**的 `/trim`：
 在真正溢出之前，把对话里最旧、最不重要的一段上下文裁掉，让会话能切到**窗口更小的模型**上继续跑；同时可以按路由
@@ -256,7 +256,7 @@ commit 内部，在那里 append 会被直接拒绝；晚一拍也顺带让回�
 ### 该装哪个插件版本
 
 **0.9.0 同时支持 dsh 0.3.x 与 0.4.x。** 这一点是强制的，不只是写在文档里：`peerDependencies` 把
-`@deepseek-ai/dsh-*` 保持在 `>=0.3.0-rc.1 <0.5.0`、cordis 在 `>=4.2.0 <5.0.0`、schemastery 在
+`@deepseek-ai/dsh-*` 保持在 `>=0.3.0-rc.1 <0.4.1-0`、cordis 在 `>=4.2.0 <5.0.0`、schemastery 在
 `>=3.20.0 <4.0.0`；devDependency 钉在 0.3.0-rc.1，CI 对 0.3.0-rc.1、0.3.0-rc.2 和 0.4.0-rc.1 各跑一遍。
 dsh 0.1.x 和 0.2.x 不再支持；最后能在那些线上加载的是 **0.7.6**，它仍留在 npm 上，但不再更新。
 

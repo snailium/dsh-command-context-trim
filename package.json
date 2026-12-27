@@ -1,6 +1,6 @@
 {
 	"name": "dsh-command-context-trim",
-	"version": "0.9.0",
+	"version": "0.9.1",
 	"icon": "./assets/plugin-icon.svg",
 	"description": "Model-free /trim for DeepSeek Harness \u2014 drop the oldest, least valuable span of context on demand (the `/trim` command) or automatically when a request hits the model's context wall, without any model call.",
 	"license": "MIT",
@@ -60,10 +60,10 @@
 	},
 	"peerDependencies": {
 		"@deepseek-ai/cordis": ">=4.2.0 <5.0.0",
-		"@deepseek-ai/dsh-commands": ">=0.3.0-rc.1 <0.5.0",
-		"@deepseek-ai/dsh-compaction": ">=0.3.0-rc.1 <0.5.0",
-		"@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <0.5.0",
-		"@deepseek-ai/dsh-token-meter": ">=0.3.0-rc.1 <0.5.0",
+		"@deepseek-ai/dsh-commands": ">=0.3.0-rc.1 <0.4.1-0",
+		"@deepseek-ai/dsh-compaction": ">=0.3.0-rc.1 <0.4.1-0",
+		"@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <0.4.1-0",
+		"@deepseek-ai/dsh-token-meter": ">=0.3.0-rc.1 <0.4.1-0",
 		"@deepseek-ai/schemastery": ">=3.20.0 <4.0.0"
 	},
 	"peerDependenciesMeta": {

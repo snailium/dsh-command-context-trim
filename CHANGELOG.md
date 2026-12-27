@@ -5,6 +5,14 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-27
+
+### Changed
+
+- **The dsh peer ceiling is tightened to `<0.4.1-0`.** 0.9.0 accepted any 0.4.x (`<0.5.0`) before the rest of
+  the 0.4 line existed; the range now admits 0.4.0 (and its release candidates) and stops below 0.4.1. Support for
+  dsh 0.3.x is unchanged.
+
 ## [0.9.0] - 2026-12-27
 
 ### Added
