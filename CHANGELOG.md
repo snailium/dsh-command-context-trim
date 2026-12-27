@@ -5,6 +5,19 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-27
+
+### Fixed
+
+- **`registerPresetSync` / `syncPresetDefinition` now unwrap Schemastery `.volatile()` config handles** via
+  `readConfig()`, fixing silent sync failures when `autoTuneCompaction: true` passed live handle objects straight into
+  `tuneCompactionPreset()`.
+- **`tuneCompactionPreset` (`inplace`) and startup `reconcileShadowedPresets` refresh shadowed presets from the
+  running dsh installation's shipped `@deepseek-ai/dsh-web-app/presets/<id>.patch.yml`** instead of cloning a stale
+  override snapshot, keeping `inplace` `order` stable instead of incrementing by `0.5` on each run. Broken overrides
+  written by this plugin self-heal on boot (rebuilt from the shipped template when routes are available, or dropped so
+  the shipped preset can load again).
+
 ## [0.9.1] - 2026-12-27
 
 ### Changed

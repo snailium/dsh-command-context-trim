@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULTS } from '../lib/config.js';
 import { readFileSync } from 'node:fs';
-import { findCompactionRow, mergeTunedConfig, registerAutoTune, registerPresetSync, tuneCompactionAtRuntime } from '../lib/tune-runtime.js';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { findCompactionRow, mergeTunedConfig, reconcileShadowedPresets, registerAutoTune, registerPresetSync, tuneCompactionAtRuntime } from '../lib/tune-runtime.js';
 import { resolveConfig } from '../lib/config.js';
 
 const CATALOG = { lc: { '/models/q.gguf': { contextWindow: 131072, defaultMaxTokens: 16384 } } };
@@ -543,6 +546,205 @@ test('preset sync is isolated per context instance', async () => {
 		assert.equal(captured.filter((s) => s.includes('sync probe')).length, 1, 'distinct ctx attempts sync independently');
 	} finally {
 		process.stderr.write = original;
+	}
+});
+
+/** Create a fake dsh installation + profile patch directory for shipped-preset reconciliation tests. */
+async function createShippedFixture(prefix, shippedYaml) {
+	const root = await mkdtemp(join(tmpdir(), prefix));
+	const installAnchor = join(root, 'install', 'package.json');
+	const presetDir = join(root, 'install', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets');
+	await mkdir(presetDir, { recursive: true });
+	await writeFile(installAnchor, JSON.stringify({ name: 'fake-dsh', version: '0.4.0-rc.1' }), 'utf8');
+	await writeFile(join(presetDir, 'standard.patch.yml'), shippedYaml, 'utf8');
+	const patchPath = join(root, 'cordis.patch.yml');
+	return { root, installAnchor, presetDir, patchPath };
+}
+
+const SHIPPED_STANDARD_YAML = `- insert:
+    - id: preset-standard
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: standard
+        order: 1
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+          - id: compaction
+            name: cordis:group
+            group: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+`;
+
+const STALE_SHADOW_BLOCK = `# >>> dsh-command-context-trim: preset-standard (generated; delete this block to drop the preset) >>>
+- id: preset-standard
+  name: '@deepseek-ai/dsh-agent-preset'
+  config:
+    id: standard
+    name: Standard
+    description: stale
+    order: 2.5
+    plugins:
+      - id: workflow-ptc
+        name: '@deepseek-ai/dsh-workflow-ptc'
+      - id: compaction-basic
+        name: '@deepseek-ai/dsh-compaction-basic'
+# <<< dsh-command-context-trim: preset-standard <<<
+`;
+
+function presetCtx({ installAnchor, patchPath, presets, noRoutes = false, liveDoc }) {
+	const listeners = new Map();
+	const ctx = stubContext({ plane: 'preset' });
+	const baseGet = ctx.get;
+	ctx.on = (event, handler) => {
+		listeners.set(event, handler);
+		return () => listeners.delete(event);
+	};
+	ctx.get = (name) => {
+		if (name === 'profileContext') return { installAnchor, patchPath, name: 'web' };
+		if (name === 'agentPresets') {
+			return {
+				composedPreset: () => 'standard',
+				remoteExportList: async () => ({ presets }),
+				readDocument: async (id) => ({
+					agentPreset: id,
+					name: 'Standard',
+					content: liveDoc ?? '- id: workflow-ptc\n  name: \'@deepseek-ai/dsh-workflow-ptc\'\n'
+				})
+			};
+		}
+		if (name === 'configEditor' && noRoutes) {
+			return { entries: () => [] };
+		}
+		return baseGet(name);
+	};
+	return { ctx, listeners };
+}
+
+test('registerPresetSync unwraps volatile config handles', async () => {
+	const fixture = await createShippedFixture('trim-sync-volatile-', SHIPPED_STANDARD_YAML);
+	try {
+		await writeFile(fixture.patchPath, STALE_SHADOW_BLOCK, 'utf8');
+		const { ctx, listeners } = presetCtx({
+			installAnchor: fixture.installAnchor,
+			patchPath: fixture.patchPath,
+			presets: [{ id: 'standard', name: 'Standard', order: 2.5, isDefault: true }]
+		});
+		const volatileRaw = {
+			role: 'tuning',
+			compactionTargetRatio: { get: () => 0.8 },
+			reasoningBudget: { get: () => 0 },
+			prunerThresholdChars: { get: () => 'auto' },
+			autoTuneCompaction: { get: () => true }
+		};
+		const dispose = registerPresetSync(ctx, volatileRaw);
+		await listeners.get('agent/created')({ agent });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		dispose();
+		const written = await readFile(fixture.patchPath, 'utf8');
+		assert.match(written, /thresholdRatio: 0\.8/u);
+		assert.match(written, /progress-updates/u);
+		assert.doesNotMatch(written, /workflow-ptc/u);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('reconcileShadowedPresets rebuilds broken shadowed preset from shipped template even when refreshHealthy is false', async () => {
+	const fixture = await createShippedFixture('trim-reconcile-broken-', SHIPPED_STANDARD_YAML);
+	try {
+		await writeFile(fixture.patchPath, STALE_SHADOW_BLOCK, 'utf8');
+		const { ctx } = presetCtx({
+			installAnchor: fixture.installAnchor,
+			patchPath: fixture.patchPath,
+			presets: [{ id: 'standard', name: 'Standard', order: 2.5, broken: 'workflow-ptc: never started', isDefault: true }]
+		});
+		const outcomes = await reconcileShadowedPresets(ctx, CONFIG(), { refreshHealthy: false });
+		assert.equal(outcomes.length, 1);
+		assert.equal(outcomes[0].presetId, 'standard');
+		assert.equal(outcomes[0].status, 'rebuilt');
+		const written = await readFile(fixture.patchPath, 'utf8');
+		assert.doesNotMatch(written, /workflow-ptc/u);
+		assert.match(written, /progress-updates/u);
+		assert.match(written, /^    order: 1$/mu);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('reconcileShadowedPresets drops a broken inplace override when routes are unavailable, preserving user YAML', async () => {
+	const fixture = await createShippedFixture('trim-reconcile-drop-', SHIPPED_STANDARD_YAML);
+	try {
+		const userContent = `- id: custom-user-row\n  name: my-plugin\n# >>> other-tool: preset-custom >>>\n- id: preset-custom\n  config: {}\n# <<< other-tool: preset-custom <<<\n`;
+		await writeFile(fixture.patchPath, `${userContent}\n${STALE_SHADOW_BLOCK}`, 'utf8');
+		const { ctx } = presetCtx({
+			installAnchor: fixture.installAnchor,
+			patchPath: fixture.patchPath,
+			presets: [{ id: 'standard', name: 'Standard', order: 2.5, broken: 'workflow-ptc: never started', isDefault: true }],
+			noRoutes: true
+		});
+		const outcomes = await reconcileShadowedPresets(ctx, CONFIG(), { refreshHealthy: false });
+		assert.equal(outcomes.length, 1);
+		assert.equal(outcomes[0].status, 'removed-broken');
+		const written = await readFile(fixture.patchPath, 'utf8');
+		assert.doesNotMatch(written, /dsh-command-context-trim: preset-standard/u);
+		assert.doesNotMatch(written, /workflow-ptc/u);
+		assert.match(written, /custom-user-row/u);
+		assert.match(written, /other-tool: preset-custom/u);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('reconcileShadowedPresets refreshes healthy shadowed preset when refreshHealthy is true and skips unchanged reruns', async () => {
+	const fixture = await createShippedFixture('trim-reconcile-healthy-', SHIPPED_STANDARD_YAML);
+	try {
+		await writeFile(fixture.patchPath, STALE_SHADOW_BLOCK, 'utf8');
+		const { ctx } = presetCtx({
+			installAnchor: fixture.installAnchor,
+			patchPath: fixture.patchPath,
+			presets: [{ id: 'standard', name: 'Standard', order: 2.5, isDefault: true }]
+		});
+		const first = await reconcileShadowedPresets(ctx, CONFIG(), { refreshHealthy: true });
+		assert.equal(first.length, 1);
+		assert.equal(first[0].status, 'rebuilt');
+		const afterFirst = await readFile(fixture.patchPath, 'utf8');
+		assert.match(afterFirst, /progress-updates/u);
+		assert.doesNotMatch(afterFirst, /workflow-ptc/u);
+
+		const second = await reconcileShadowedPresets(ctx, CONFIG(), { refreshHealthy: true });
+		assert.equal(second.length, 1);
+		assert.equal(second[0].status, 'unchanged');
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('reconcileShadowedPresets leaves marker blocks outside our namespace untouched', async () => {
+	const fixture = await createShippedFixture('trim-reconcile-foreign-', SHIPPED_STANDARD_YAML);
+	try {
+		const foreign = `# >>> someone-else: preset-standard >>>\n- id: preset-standard\n  config: {}\n# <<< someone-else: preset-standard <<<\n`;
+		await writeFile(fixture.patchPath, foreign, 'utf8');
+		const { ctx } = presetCtx({
+			installAnchor: fixture.installAnchor,
+			patchPath: fixture.patchPath,
+			presets: [{ id: 'standard', name: 'Standard', order: 1, broken: 'broken foreign preset', isDefault: true }]
+		});
+		const outcomes = await reconcileShadowedPresets(ctx, CONFIG(), { refreshHealthy: true });
+		assert.deepEqual(outcomes, []);
+		assert.equal(await readFile(fixture.patchPath, 'utf8'), foreign);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
 	}
 });
 

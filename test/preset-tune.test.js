@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderRouteList, rescuePreset, tuneCompactionPreset } from '../lib/preset-tune.js';
@@ -506,4 +506,93 @@ test('check reports route coverage and flags an uncovered small window', async (
 	);
 	assert.match(full.result.text, /coverage: 4 route\(s\) configured, 4 covered by this preset\./u);
 	assert.doesNotMatch(full.result.text, /uncovered SMALL/u);
+});
+
+test('inplace mode refreshes from the shipped preset when our own marker block already shadows it, and keeps order stable', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'trim-preset-shipped-'));
+	try {
+		const installAnchor = join(directory, 'install', 'package.json');
+		const presetsDir = join(directory, 'install', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets');
+		await mkdir(presetsDir, { recursive: true });
+		await writeFile(installAnchor, JSON.stringify({ name: 'fake-dsh', version: '0.4.0-rc.1' }), 'utf8');
+		const shippedYaml = `- insert:
+    - id: preset-standard
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: standard
+        order: 1
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: compaction
+            name: cordis:group
+            group: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+`;
+		await writeFile(join(presetsDir, 'standard.patch.yml'), shippedYaml, 'utf8');
+		const patchPath = join(directory, 'cordis.patch.yml');
+		const staleBlock = `# >>> dsh-command-context-trim: preset-standard (generated; delete this block to drop the preset) >>>
+- id: preset-standard
+  name: '@deepseek-ai/dsh-agent-preset'
+  config:
+    id: standard
+    name: Standard
+    description: stale
+    order: 2.5
+    plugins:
+      - id: workflow-ptc
+        name: '@deepseek-ai/dsh-workflow-ptc'
+      - id: compaction-basic
+        name: '@deepseek-ai/dsh-compaction-basic'
+# <<< dsh-command-context-trim: preset-standard <<<
+`;
+		await writeFile(patchPath, staleBlock, 'utf8');
+		const ctx = stubContext({
+			patchPath,
+			presets: [{ id: 'standard', name: 'Standard', order: 2.5, isDefault: true }],
+			documents: { standard: '- id: workflow-ptc\n  name: \'@deepseek-ai/dsh-workflow-ptc\'\n' }
+		});
+		const baseGet = ctx.get;
+		ctx.get = (name) => (name === 'profileContext' ? { installAnchor, patchPath, name: 'web' } : baseGet(name));
+
+		const first = await tuneCompactionPreset(ctx, CONFIG(), {
+			agent: stubAgent(),
+			signal: new AbortController().signal,
+			inplace: true
+		});
+		assert.equal(first.result.kind, 'success', first.result.text);
+		assert.equal(first.unchanged, false);
+		assert.match(first.result.text, /refreshed from shipped @deepseek-ai\/dsh-web-app\/presets\/standard\.patch\.yml/u);
+		const afterFirst = await readFile(patchPath, 'utf8');
+		assert.doesNotMatch(afterFirst, /workflow-ptc/u);
+		assert.match(afterFirst, /progress-updates/u);
+		assert.match(afterFirst, /disabled: !!js process\.platform === 'win32'/u);
+		assert.match(afterFirst, /^    order: 1$/mu);
+
+		const second = await tuneCompactionPreset(ctx, CONFIG(), {
+			agent: stubAgent(),
+			signal: new AbortController().signal,
+			inplace: true
+		});
+		assert.equal(second.result.kind, 'success', second.result.text);
+		assert.equal(second.unchanged, true);
+		const afterSecond = await readFile(patchPath, 'utf8');
+		assert.equal(afterSecond, afterFirst);
+		assert.match(afterSecond, /^    order: 1$/mu);
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
 });
